@@ -111,8 +111,9 @@ VNC servers too, in the same dialog, manager and windows."
 
 if [ "$deb" = 1 ]; then
     arch="$(dpkg --print-architecture)"
-    # This fork's package: newer than the upstream release it is built from.
-    deb_version="$version+udpinput4"
+    # This fork's package: newer than the upstream release it is built from, and named after
+    # the distro release whose libraries it needs.
+    deb_version="$version+udpinput5.$(. /etc/os-release && echo "$ID$VERSION_ID")"
     echo "==> Building the .deb ($arch)"
     work="$(mktemp -d)"
     mkdir -p "$work/debian"
