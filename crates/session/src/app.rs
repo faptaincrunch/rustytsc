@@ -2361,6 +2361,10 @@ fn describe_frame(frame: &remote::GfxFrame) -> String {
                 let luma = (rect.width.max(0) as usize * rect.height.max(0) as usize).min(yuv.len());
                 format!("planes #{id} {} colours 1:{}x{} y~{}", r(rect), planes.across, planes.down, mean(&yuv[..luma], 0, 1))
             }
+            O::Video { id, steps, rects, .. } => {
+                let steps: Vec<String> = steps.iter().map(|s| format!("{:?} {:?} in {}{}", s.part, s.picture.0, s.rects.len(), if s.uniform() { " uniform" } else { "" })).collect();
+                format!("video #{id} {} rect(s) from {}", rects.len(), steps.join(", "))
+            }
             O::Fill { id, rects, bgra } => {
                 let alpha = if bgra[3] == 255 { String::new() } else { format!(" alpha {}", bgra[3]) };
                 format!("fill #{id} {} rect(s) rgb {},{},{}{alpha}", rects.len(), bgra[2], bgra[1], bgra[0])
@@ -2391,9 +2395,10 @@ fn drawn_area(frame: &remote::GfxFrame, desk: u64) -> u64 {
         .map(|op| match op {
             O::Upload { rect: r, bgra, .. } if placeholder(rect(r), uniform(bgra, 4)) => 0,
             O::UploadYuv { rect: r, yuv, .. } if placeholder(rect(r), uniform(yuv, 3)) => 0,
+            O::Video { steps, rects, .. } if placeholder(rects.iter().map(rect).sum(), steps.iter().filter(|s| s.part == remote::VideoPart::Luma).all(remote::VideoStep::uniform)) => 0,
             O::Fill { rects, .. } if placeholder(rects.iter().map(rect).sum(), true) => 0,
             O::Upload { rect: r, .. } | O::UploadYuv { rect: r, .. } | O::UploadPlanes { rect: r, .. } => rect(r),
-            O::Fill { rects, .. } => rects.iter().map(rect).sum(),
+            O::Fill { rects, .. } | O::Video { rects, .. } => rects.iter().map(rect).sum(),
             O::Copy { rect: r, to, .. } => rect(r) * to.len() as u64,
             O::FromCache { width, height, to, .. } => area(i64::from(*width), i64::from(*height)) * to.len() as u64,
             _ => 0,

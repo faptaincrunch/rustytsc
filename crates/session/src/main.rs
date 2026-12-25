@@ -477,6 +477,15 @@ fn run(mut opts: cli::Options, file: Option<Result<RdpFile, String>>) -> Result<
         let port = module.port();
         app.test_drop = opts.test_drop.as_deref().and_then(|v| testdrop::parse(v, port));
     }
+    // With the brightness as a guide the colours are made otherwise, from a copy.
+    if opts.gpu_video && app.gpu.is_some() {
+        if guided {
+            eprintln!("H.264: --gpu-video is off, as sharper colours are on");
+        } else {
+            media::video::enable();
+            eprintln!("H.264: pictures are put together on the GPU (--gpu-video)");
+        }
+    }
     shared.gpu_pipeline.store(app.gpu.is_some(), std::sync::atomic::Ordering::Release);
     shared.audio.hold_ms.store(opts.audio_delay.unwrap_or(0), std::sync::atomic::Ordering::Relaxed);
     let session = module.start(shared.clone(), tx)?;

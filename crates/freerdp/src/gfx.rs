@@ -1008,7 +1008,8 @@ unsafe extern "C" fn surface_command(gfx: *mut sys::RdpgfxClientContext, cmd: *c
                 if !p.decoder(s) {
                     return OK;
                 }
-                let updated = avc(s, cmd);
+                let on_gpu = media::video::enabled();
+                let updated = if on_gpu { video(s, cmd, filter, &mut p.ops) } else { avc(s, cmd) };
                 // A decoder that fell back to software without its reference pictures
                 // shows wrong pictures until a keyframe, which a server sends mainly when a
                 // stream starts: have it draw the desktop afresh (once per fall back).
@@ -1017,7 +1018,7 @@ unsafe extern "C" fn surface_command(gfx: *mut sys::RdpgfxClientContext, cmd: *c
                         state(ctx).request_refresh();
                     }
                 }
-                if let Ok(rects) = updated.map(|r| disjoint(r, s.width, s.height)) {
+                if let (false, Ok(rects)) = (on_gpu, updated.map(|r| disjoint(r, s.width, s.height))) {
                     p.ops.extend(rects.into_iter().filter_map(|r| s.upload_yuv(r, filter)));
                 }
                 return OK;
@@ -1129,31 +1130,87 @@ unsafe fn progressive(s: &mut Surface, prog: *mut sys::PROGRESSIVE_CONTEXT, cmd:
     if rc < 0 { Err(ERROR_INTERNAL_ERROR) } else { Ok(rects) }
 }
 
+/// One H.264 stream of a command: its data and length, region rectangles and their count,
+/// and how its picture goes into the surface's planes.
+type Stream = (*const u8, u32, *const sys::RECTANGLE_16, u32, sys::avc444_frame_type::Type);
+
+/// The streams of an AVC420, AVC444 or AVC444v2 command, as FreeRDP orders them.
+unsafe fn streams(cmd: &sys::RDPGFX_SURFACE_COMMAND) -> Result<Vec<Stream>, u32> {
+    use sys::avc444_frame_type as T;
+    use sys::RDPGFX_CODECID as C;
+    let one = |st: &sys::RDPGFX_AVC420_BITMAP_STREAM, t| (st.data.cast_const(), st.length, st.meta.regionRects.cast_const(), st.meta.numRegionRects, t);
+    if cmd.codecId == C::RDPGFX_CODECID_AVC420 {
+        let bs = cmd.extra as *const sys::RDPGFX_AVC420_BITMAP_STREAM;
+        return Ok(vec![one(bs.as_ref().ok_or(ERROR_INTERNAL_ERROR)?, T::AVC444_LUMA)]);
+    }
+    let bs = cmd.extra as *const sys::RDPGFX_AVC444_BITMAP_STREAM;
+    let bs = bs.as_ref().ok_or(ERROR_INTERNAL_ERROR)?;
+    let chroma = if cmd.codecId == C::RDPGFX_CODECID_AVC444 { T::AVC444_CHROMAv1 } else { T::AVC444_CHROMAv2 };
+    let (a, b) = (&bs.bitstream[0], &bs.bitstream[1]);
+    match bs.LC {
+        0 => Ok(vec![one(a, T::AVC444_LUMA), one(b, chroma)]),
+        1 => Ok(vec![one(a, T::AVC444_LUMA)]),
+        2 => Ok(vec![one(a, chroma)]),
+        _ => Err(ERROR_INVALID_DATA),
+    }
+}
+
+/// [`avc`] with the combine left to the GPU, which keeps the planes: adds the op for it.
+/// Pictures decoded before a stream failed go along (the planes are to have them, as
+/// `avc`'s do), but then nothing is shown.
+unsafe fn video(s: &mut Surface, cmd: &sys::RDPGFX_SURFACE_COMMAND, filter: bool, ops: &mut Vec<GfxOp>) -> Result<Vec<Rect>, u32> {
+    let mut steps = Vec::with_capacity(2);
+    let updated = video_steps(s, streams(cmd)?, &mut steps);
+    if !steps.is_empty() {
+        let rects = updated.as_ref().map(|r| disjoint(r.clone(), s.width, s.height)).unwrap_or_default();
+        ops.push(GfxOp::Video { id: s.id, steps, rects, filter });
+    }
+    updated
+}
+
+unsafe fn video_steps(s: &mut Surface, streams: Vec<Stream>, steps: &mut Vec<remote::VideoStep>) -> Result<Vec<Rect>, u32> {
+    use remote::{VideoPart, VideoPicture, VideoSource, VideoStep};
+    use sys::avc444_frame_type as T;
+    let (w, h) = (s.width, s.height);
+    let mut cover = Cover::new(w, h);
+    let mut updated = Vec::new();
+    for (data, len, rects, n, ty) in streams {
+        if data.is_null() || len == 0 {
+            continue;
+        }
+        let mut rects = rects16(rects, n, w, h);
+        if !rects.iter().all(|r| cover.add(r.width as u32, r.height as u32, 1)) {
+            return Err(ERROR_INVALID_DATA);
+        }
+        let dec = s.h264.as_mut().ok_or(ERROR_INTERNAL_ERROR)?;
+        let Some(picture) = dec.decode_video(std::slice::from_raw_parts(data, len as usize), w).map_err(|_| ERROR_INTERNAL_ERROR)? else { continue };
+        let (width, height) = picture.size();
+        let part = match ty {
+            T::AVC444_LUMA => VideoPart::Luma,
+            T::AVC444_CHROMAv1 => VideoPart::ChromaV1,
+            _ => VideoPart::ChromaV2,
+        };
+        let total = w.next_multiple_of(32).min(width);
+        // Only what the picture covers, as `avc` has it.
+        rects.retain(|r| {
+            let (right, bottom) = ((r.x + r.width) as u32, (r.y + r.height) as u32);
+            r.width > 0 && r.height > 0 && right <= width && bottom <= height && (part != VideoPart::ChromaV2 || total / 2 + right.div_ceil(2) <= width)
+        });
+        if rects.is_empty() {
+            continue;
+        }
+        updated.extend_from_slice(&rects);
+        steps.push(VideoStep { part, picture: VideoPicture(picture), total, rects });
+    }
+    Ok(updated)
+}
+
 /// H.264 (AVC420, AVC444, AVC444v2): our own decoder, then FreeRDP's combine into the
 /// surface's YUV 4:4:4 planes, over each stream's region rectangles (as FreeRDP's
 /// `avc444_decompress` does). The GPU converts to RGB. Returns the updated rectangles.
 unsafe fn avc(s: &mut Surface, cmd: &sys::RDPGFX_SURFACE_COMMAND) -> Result<Vec<Rect>, u32> {
     use sys::avc444_frame_type as T;
-    use sys::RDPGFX_CODECID as C;
-    // (data, length, rects, count, how to combine) per stream, as FreeRDP orders them.
-    let mut streams = Vec::with_capacity(2);
-    if cmd.codecId == C::RDPGFX_CODECID_AVC420 {
-        let bs = cmd.extra as *const sys::RDPGFX_AVC420_BITMAP_STREAM;
-        let bs = bs.as_ref().ok_or(ERROR_INTERNAL_ERROR)?;
-        streams.push((bs.data, bs.length, bs.meta.regionRects, bs.meta.numRegionRects, T::AVC444_LUMA));
-    } else {
-        let bs = cmd.extra as *const sys::RDPGFX_AVC444_BITMAP_STREAM;
-        let bs = bs.as_ref().ok_or(ERROR_INTERNAL_ERROR)?;
-        let chroma = if cmd.codecId == C::RDPGFX_CODECID_AVC444 { T::AVC444_CHROMAv1 } else { T::AVC444_CHROMAv2 };
-        let (a, b) = (&bs.bitstream[0], &bs.bitstream[1]);
-        let one = |st: &sys::RDPGFX_AVC420_BITMAP_STREAM, t| (st.data, st.length, st.meta.regionRects, st.meta.numRegionRects, t);
-        match bs.LC {
-            0 => streams.extend([one(a, T::AVC444_LUMA), one(b, chroma)]),
-            1 => streams.push(one(a, T::AVC444_LUMA)),
-            2 => streams.push(one(a, chroma)),
-            _ => return Err(ERROR_INVALID_DATA),
-        }
-    }
+    let streams = streams(cmd)?;
     let (w, h) = (s.width, s.height);
     let (ystride, rows) = yuv_layout(w, h);
     if s.yuv.is_empty() {

@@ -12,6 +12,7 @@ use std::collections::{HashMap, HashSet};
 use remote::{GfxFrame, GfxOp, Rect};
 use glow::HasContext;
 
+use super::video::{Import, VideoPass};
 use super::{clear_errors, clip_rect, gl_error, texture_fits, Gpu};
 
 /// A GFX surface on the GPU.
@@ -56,7 +57,7 @@ struct Slot {
 }
 
 /// Full-viewport quad for the YUV pass.
-const YUV_VERTEX: &str = "#version 300 es
+pub(super) const YUV_VERTEX: &str = "#version 300 es
 void main() {
     vec2 p = vec2(float(gl_VertexID & 1), float(gl_VertexID >> 1));
     gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
@@ -67,7 +68,7 @@ void main() {
 /// matches its CPU conversion. With `filter` (AVC444), FreeRDP's reverse chroma filter
 /// first: in each 2×2 block from the rectangle's corner, the top-left U and V become
 /// 4·c − (the other three) when that differs from c by 30 or more. Written as BGRA
-/// bytes, like every surface.
+/// bytes, like every surface. `from`: where the rectangle starts in the planes.
 const YUV_FRAGMENT: &str = "#version 300 es
 precision highp float;
 precision highp int;
@@ -77,9 +78,10 @@ uniform sampler2D vtex;
 uniform ivec2 origin;
 uniform ivec2 size;
 uniform int chroma_filter;
+uniform ivec2 from;
 out vec4 color;
 float at(sampler2D t, ivec2 p) {
-    return floor(texelFetch(t, p, 0).r * 255.0 + 0.5);
+    return floor(texelFetch(t, p + from, 0).r * 255.0 + 0.5);
 }
 float unfilter(sampler2D t, ivec2 p, float c) {
     float avg = clamp(4.0 * c - at(t, p + ivec2(1, 0)) - at(t, p + ivec2(0, 1)) - at(t, p + ivec2(1, 1)), 0.0, 255.0);
@@ -200,6 +202,7 @@ struct Yuv {
     origin: Option<glow::UniformLocation>,
     size_loc: Option<glow::UniformLocation>,
     filter: Option<glow::UniformLocation>,
+    from: Option<glow::UniformLocation>,
     planes: [glow::Texture; 3],
     size: (u32, u32),
 }
@@ -233,6 +236,7 @@ pub struct Compositor {
     yuv: Option<Yuv>,
     planes: Option<PlanesPass>,
     alpha: Option<AlphaPass>,
+    video: Option<VideoPass>,
     surfaces: HashMap<u16, Surface>,
     cache: HashMap<u16, Slot>,
     /// Scratch framebuffers: textures are attached as needed.
@@ -280,7 +284,7 @@ unsafe fn texture(gl: &glow::Context, w: u32, h: u32, max: u32) -> Result<glow::
 
 /// Give `t` a plane of `size` (one byte a pixel) to put a picture's in, and bind it. One
 /// the GPU couldn't make is an error, not a plane that shows black.
-unsafe fn scratch_plane(gl: &glow::Context, t: glow::Texture, size: (u32, u32)) -> Result<(), String> {
+pub(super) unsafe fn scratch_plane(gl: &glow::Context, t: glow::Texture, size: (u32, u32)) -> Result<(), String> {
     gl.bind_texture(glow::TEXTURE_2D, Some(t));
     clear_errors(gl);
     gl.tex_image_2d(glow::TEXTURE_2D, 0, glow::R8 as i32, size.0 as i32, size.1 as i32, 0, glow::RED, glow::UNSIGNED_BYTE, glow::PixelUnpackData::Slice(None));
@@ -289,7 +293,7 @@ unsafe fn scratch_plane(gl: &glow::Context, t: glow::Texture, size: (u32, u32)) 
 
 impl Compositor {
     pub(super) unsafe fn new(gl: &glow::Context) -> Result<Self, String> {
-        Ok(Self { surfaces: HashMap::new(), cache: HashMap::new(), read: gl.create_framebuffer()?, draw: gl.create_framebuffer()?, temp: None, guided: false, yuv: None, planes: None, alpha: None, mappings: 0, frames: 0, window_changed: HashSet::new(), window_whole: HashSet::new(), window_damage: HashMap::new() })
+        Ok(Self { surfaces: HashMap::new(), cache: HashMap::new(), read: gl.create_framebuffer()?, draw: gl.create_framebuffer()?, temp: None, guided: false, yuv: None, planes: None, alpha: None, video: None, mappings: 0, frames: 0, window_changed: HashSet::new(), window_whole: HashSet::new(), window_damage: HashMap::new() })
     }
 
     pub(super) fn set_guided(&mut self, on: bool) {
@@ -323,8 +327,16 @@ impl Compositor {
                 gl.delete_texture(t);
             }
         }
+        if let Some(v) = self.video.take() {
+            v.destroy(gl);
+        }
         gl.delete_framebuffer(self.read);
         gl.delete_framebuffer(self.draw);
+    }
+
+    #[cfg(test)]
+    pub(super) fn texture_of(&self, id: u16) -> glow::Texture {
+        self.surfaces[&id].tex
     }
 
     /// Attach `tex` to the draw framebuffer.
@@ -334,7 +346,7 @@ impl Compositor {
     }
 
     /// Attach `tex` to the read framebuffer.
-    unsafe fn bind_read(&self, gl: &glow::Context, tex: glow::Texture) {
+    pub(super) unsafe fn bind_read(&self, gl: &glow::Context, tex: glow::Texture) {
         gl.bind_framebuffer(glow::READ_FRAMEBUFFER, Some(self.read));
         gl.framebuffer_texture_2d(glow::READ_FRAMEBUFFER, glow::COLOR_ATTACHMENT0, glow::TEXTURE_2D, Some(tex), 0);
     }
@@ -348,9 +360,8 @@ impl Compositor {
         gl.clear(glow::COLOR_BUFFER_BIT);
     }
 
-    /// Convert YUV 4:4:4 planes (`yuv`: Y, U, V of `r`, rows packed) into `r` of `dst`.
-    unsafe fn draw_yuv(&mut self, gl: &glow::Context, vao: glow::VertexArray, dst: glow::Texture, r: Rect, yuv: &[u8], filter: bool) -> Result<(), String> {
-        let (w, h) = (r.width as u32, r.height as u32);
+    /// The YUV pass, made on first use.
+    unsafe fn yuv_pass(&mut self, gl: &glow::Context) -> Result<&mut Yuv, String> {
         if self.yuv.is_none() {
             let program = super::program(gl, YUV_VERTEX, YUV_FRAGMENT)?;
             gl.use_program(Some(program));
@@ -362,10 +373,17 @@ impl Compositor {
             let origin = gl.get_uniform_location(program, "origin");
             let size_loc = gl.get_uniform_location(program, "size");
             let filter = gl.get_uniform_location(program, "chroma_filter");
+            let from = gl.get_uniform_location(program, "from");
             let planes = [gl.create_texture()?, gl.create_texture()?, gl.create_texture()?];
-            self.yuv = Some(Yuv { program, origin, size_loc, filter, planes, size: (0, 0) });
+            self.yuv = Some(Yuv { program, origin, size_loc, filter, from, planes, size: (0, 0) });
         }
-        let y = self.yuv.as_mut().expect("just set");
+        Ok(self.yuv.as_mut().expect("just set"))
+    }
+
+    /// Convert YUV 4:4:4 planes (`yuv`: Y, U, V of `r`, rows packed) into `r` of `dst`.
+    unsafe fn draw_yuv(&mut self, gl: &glow::Context, vao: glow::VertexArray, dst: glow::Texture, r: Rect, yuv: &[u8], filter: bool) -> Result<(), String> {
+        let (w, h) = (r.width as u32, r.height as u32);
+        let y = self.yuv_pass(gl)?;
         // Scratch planes big enough for this rectangle (they only grow).
         if y.size.0 < w || y.size.1 < h {
             let size = (w.max(y.size.0).max(256), h.max(y.size.1).max(256));
@@ -396,18 +414,53 @@ impl Compositor {
             );
         }
         gl.pixel_store_i32(glow::UNPACK_ALIGNMENT, 4);
-        let (program, origin, size_loc, filter_loc) = (y.program, y.origin, y.size_loc, y.filter);
+        self.convert_yuv(gl, vao, dst, r, (0, 0), filter)
+    }
+
+    /// Convert the planes bound to the first three texture units, from `from` on, into `r`
+    /// of `dst`.
+    unsafe fn convert_yuv(&mut self, gl: &glow::Context, vao: glow::VertexArray, dst: glow::Texture, r: Rect, from: (i32, i32), filter: bool) -> Result<(), String> {
+        let y = self.yuv_pass(gl)?;
+        let (program, origin, size_loc, filter_loc, from_loc) = (y.program, y.origin, y.size_loc, y.filter, y.from);
         self.bind_draw(gl, dst);
         gl.viewport(r.x, r.y, r.width, r.height);
         gl.use_program(Some(program));
         gl.uniform_2_i32(origin.as_ref(), r.x, r.y);
         gl.uniform_2_i32(size_loc.as_ref(), r.width, r.height);
         gl.uniform_1_i32(filter_loc.as_ref(), i32::from(filter));
+        gl.uniform_2_i32(from_loc.as_ref(), from.0, from.1);
         gl.bind_vertex_array(Some(vao));
         let timed = Timed::start(gl);
         gl.draw_arrays(glow::TRIANGLE_STRIP, 0, 4);
         timed.end(gl, r, if filter { "all there, the mean of four undone" } else { "as they came" });
         gl.active_texture(glow::TEXTURE0);
+        Ok(())
+    }
+
+    /// Put `steps` into surface `id`'s planes on the GPU, and show `rects` of them.
+    #[allow(clippy::too_many_arguments)]
+    unsafe fn draw_video(&mut self, gl: &glow::Context, vao: glow::VertexArray, import: Option<&Import>, id: u16, max: u32, steps: &[remote::VideoStep], rects: &[Rect], filter: bool) -> Result<(), String> {
+        let Some((dst, size)) = self.surfaces.get(&id).map(|s| (s.tex, s.size)) else { return Ok(()) };
+        if self.video.is_none() {
+            self.video = Some(VideoPass::new(gl)?);
+        }
+        let pass = self.video.as_mut().expect("just set");
+        pass.release(gl);
+        let planes = pass.combine(gl, vao, import, id, size, max, steps)?;
+        for r in rects {
+            let r = clip_rect(*r, size.0, size.1);
+            if r.width <= 0 || r.height <= 0 {
+                continue;
+            }
+            for (i, t) in planes.iter().enumerate() {
+                gl.active_texture(glow::TEXTURE0 + i as u32);
+                gl.bind_texture(glow::TEXTURE_2D, Some(*t));
+            }
+            self.convert_yuv(gl, vao, dst, r, (r.x, r.y), filter)?;
+            if let Some(s) = self.surfaces.get_mut(&id) {
+                s.damage.push(r);
+            }
+        }
         Ok(())
     }
 
@@ -627,7 +680,7 @@ impl Gpu {
             for op in &frame.ops {
                 // A surface drawn into: a window's newer surface shows from then on.
                 let written = match op {
-                    GfxOp::Upload { id, .. } | GfxOp::UploadYuv { id, .. } | GfxOp::UploadPlanes { id, .. } | GfxOp::UploadAlpha { id, .. } | GfxOp::Fill { id, .. } | GfxOp::FromCache { id, .. } => Some(*id),
+                    GfxOp::Upload { id, .. } | GfxOp::UploadYuv { id, .. } | GfxOp::UploadPlanes { id, .. } | GfxOp::Video { id, .. } | GfxOp::UploadAlpha { id, .. } | GfxOp::Fill { id, .. } | GfxOp::FromCache { id, .. } => Some(*id),
                     GfxOp::Copy { dst, .. } => Some(*dst),
                     _ => None,
                 };
@@ -666,6 +719,9 @@ impl Gpu {
                         desktop_damage.push(Rect { x: 0, y: 0, width: *width as i32, height: *height as i32 });
                     }
                     GfxOp::Create { id, width, height, alpha } => {
+                        if let Some(v) = c.video.as_mut() {
+                            v.forget(gl, *id);
+                        }
                         let tex = texture(gl, *width, *height, max)?;
                         c.clear(gl, tex, [0xFF; 4]);
                         if let Some(old) = c.surfaces.insert(*id, Surface { tex, size: (*width, *height), map: None, damage: Vec::new(), window: None, mapped_at: 0, painted: false, painted_in: 0, alpha: *alpha }) {
@@ -677,6 +733,9 @@ impl Gpu {
                         }
                     }
                     GfxOp::Delete { id } => {
+                        if let Some(v) = c.video.as_mut() {
+                            v.forget(gl, *id);
+                        }
                         if let Some(s) = c.surfaces.remove(id) {
                             gl.delete_texture(s.tex);
                             if let Some(w) = s.window {
@@ -767,6 +826,7 @@ impl Gpu {
                             s.damage.push(r);
                         }
                     }
+                    GfxOp::Video { id, steps, rects, filter } => c.draw_video(gl, self.vao, self.import.as_ref(), *id, max, steps, rects, *filter)?,
                     GfxOp::UploadAlpha { id, rect, alpha } => {
                         let Some(s) = c.surfaces.get(id) else { continue };
                         let r = clip_rect(*rect, s.size.0, s.size.1);

@@ -103,6 +103,8 @@ pub struct Options {
     pub tcp_only: bool,
     /// `--udp-input`: keyboard and mouse over the UDP tunnel too (not with `--tcp-only`).
     pub udp_input: bool,
+    /// `--gpu-video`: put H.264 pictures together on the GPU, decoded ones left there.
+    pub gpu_video: bool,
     /// `--audio-latency=<ms>`: the most the remote audio jitter buffer holds (20..=1000; it
     /// adapts below that).
     pub audio_latency: Option<u32>,
@@ -206,6 +208,8 @@ Connection, sound and picture:
   --tcp-only               decline the server's reliable UDP tunnel
   --udp-input              send keyboard and mouse over UDP too, where the server
                            allows it (experimental)
+  --gpu-video              keep decoded H.264 on the graphics card instead of copying
+                           it through memory (experimental)
   --audio-latency=MS       most remote audio held back, 20 to 1000 (default 150)
   --audio-delay=MS         hold remote sound at least this long, to line it up with
                            the pictures, 0 to 1000 (default 0)
@@ -235,7 +239,7 @@ Diagnostics:
 /// An option of ours, by whether it takes a value.
 fn takes_value(name: &str) -> Option<bool> {
     Some(match name {
-        "trust-file" | "connect-untrusted" | "check" | "forget" | "fullscreen" | "tcp-only" | "udp-input" | "stats" | "version" | "help"
+        "trust-file" | "connect-untrusted" | "check" | "forget" | "fullscreen" | "tcp-only" | "udp-input" | "gpu-video" | "stats" | "version" | "help"
         | "capabilities" | "list-devices" | "host-tab" => false,
         "allow" | "set" | "location" | "user" | "domain" | "cert-fingerprint" | "audio-latency" | "audio-delay" | "audio-backend" | "renderer"
         | "decoder" | "title" | "app" | "app-args" | "debug" | "log-level" | "log-filter" | "log-file" | "credentials-fd" | "test-fd"
@@ -470,6 +474,7 @@ fn ours_flag(o: &mut Options, name: &str) {
         "fullscreen" => &mut o.fullscreen,
         "tcp-only" => &mut o.tcp_only,
         "udp-input" => &mut o.udp_input,
+        "gpu-video" => &mut o.gpu_video,
         "stats" => &mut o.stats,
         "version" => &mut o.version,
         "help" => &mut o.help,
@@ -760,6 +765,7 @@ rustytsc certificate fingerprints:s:sha256:aa, sha256:bb\nrustytsc decoder:s:\n"
         let o = p("a.rdp --trust-file --connect-untrusted --tcp-only --stats --fullscreen").unwrap();
         assert!(o.trust_file && o.connect_untrusted && o.tcp_only && o.stats && o.fullscreen);
         assert!(!p("/v:h").unwrap().tcp_only);
+        assert!(p("/v:h --gpu-video").unwrap().gpu_video && !p("/v:h").unwrap().gpu_video);
         assert!(p("/v:h --udp-input").unwrap().udp_input && !p("/v:h").unwrap().udp_input);
     }
 

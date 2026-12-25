@@ -42,7 +42,7 @@ pub use clipboard::{ClipFormat, ClipboardEvent, CF_OEMTEXT, CF_TEXT, CF_UNICODET
 pub use end::EndReason;
 pub use files::{Copying, FileCopy, FILE_LIST_FORMAT};
 pub use frame::Frame;
-pub use gfx::{halved, Colours, GfxFrame, GfxOp, Planes, GUIDE, MAX_BATCH_BYTES, MAX_BATCH_COVER};
+pub use gfx::{halved, Colours, Dmabuf, DmabufPlane, GfxFrame, GfxOp, Nv12, Planes, VideoPart, VideoPicture, VideoSource, VideoStep, GUIDE, MAX_BATCH_BYTES, MAX_BATCH_COVER};
 pub use input::{InputEvent, MouseButton};
 pub use pointer::{PointerImage, PointerSource, PointerUpdate};
 pub use prompt::{CertificateDecision, CertificateInfo, Credentials};

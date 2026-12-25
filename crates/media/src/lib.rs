@@ -27,6 +27,8 @@ macro_rules! eprintln {
     }};
 }
 
+pub mod video;
+
 use std::ops::Range;
 use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
 use std::sync::{Mutex, Once, PoisonError};
@@ -165,6 +167,11 @@ pub struct H264Decoder {
     in_software: bool,
     /// The input copied with zeroed padding after it, as libavcodec requires.
     input: Vec<u8>,
+    /// Leave the next hardware picture on the GPU, for [`Self::decode_video`].
+    leave: bool,
+    /// Pictures [`Self::decode_video`] made, and those of them still held on the GPU.
+    made: u32,
+    held: video::Held,
     /// NV12 chroma split into U and V.
     u: Vec<u8>,
     v: Vec<u8>,
@@ -274,6 +281,9 @@ impl H264Decoder {
                 backend,
                 in_software: false,
                 input: Vec::with_capacity(64 * 1024),
+                leave: false,
+                made: 0,
+                held: video::Held::default(),
                 u: Vec::new(),
                 v: Vec::new(),
             };
@@ -292,6 +302,10 @@ impl H264Decoder {
                 (*ctx).hw_device_ctx = sys::av_buffer_ref(d.device);
                 (*ctx).opaque = fmt.0 as usize as *mut std::ffi::c_void;
                 (*ctx).get_format = Some(get_format);
+                if backend == Backend::Vaapi && video::enabled() {
+                    // The pool must outlast the pictures the renderer holds.
+                    (*ctx).extra_hw_frames = video::MOST_HELD as i32 + 2;
+                }
             }
             let rc = sys::avcodec_open2(d.ctx, codec, std::ptr::null_mut());
             if rc < 0 {
@@ -317,6 +331,15 @@ impl H264Decoder {
     /// picture's NV12 chroma is split only there; the U and V planes' other rows hold
     /// whatever an earlier picture left.
     pub fn decode_rows(&mut self, data: &[u8], rows: Range<u32>) -> Result<Option<Picture<'_>>, String> {
+        if !self.take(data)? {
+            return Ok(None);
+        }
+        unsafe { self.picture(rows).map(Some) }
+    }
+
+    /// Decode one access unit into `frame` (and `sw`), in software if the hardware fails.
+    /// True if a picture came out.
+    fn take(&mut self, data: &[u8]) -> Result<bool, String> {
         if data.is_empty() || data.len() > i32::MAX as usize - PADDING {
             return Err("bad H.264 packet size".into());
         }
@@ -335,7 +358,7 @@ impl H264Decoder {
         let pixels = u64::try_from(w).unwrap_or(0) * u64::try_from(h).unwrap_or(0);
         self.history.record(data, pixels, !self.in_software);
         if !got {
-            return Ok(None);
+            return Ok(false);
         }
         ACTIVE.store(
             match self.decoded_by() {
@@ -345,7 +368,7 @@ impl H264Decoder {
             },
             Ordering::Relaxed,
         );
-        unsafe { self.picture(rows).map(Some) }
+        Ok(true)
     }
 
     /// What decoded the latest picture.
@@ -421,9 +444,8 @@ impl H264Decoder {
                 self.in_software = (*self.frame).format != fmt.0;
                 if !self.in_software {
                     sys::av_frame_unref(self.sw);
-                    let rc = sys::av_hwframe_transfer_data(self.sw, self.frame, 0);
-                    if rc < 0 {
-                        return Err(format!("av_hwframe_transfer_data: {}", error(rc)));
+                    if !self.leave {
+                        self.copy_back()?;
                     }
                 } else {
                     // libavcodec fell back to software for this stream.
@@ -431,6 +453,14 @@ impl H264Decoder {
                 }
             }
             Ok(true)
+        }
+    }
+
+    /// Copy the hardware picture in `frame` to memory, into `sw`.
+    unsafe fn copy_back(&mut self) -> Result<(), String> {
+        match sys::av_hwframe_transfer_data(self.sw, self.frame, 0) {
+            rc if rc < 0 => Err(format!("av_hwframe_transfer_data: {}", error(rc))),
+            _ => Ok(()),
         }
     }
 
@@ -947,6 +977,24 @@ mod tests {
             // x264 wrote nothing of its colours into this stream.
             assert_eq!((p.bt709, p.full_range), (None, false));
         }
+    }
+
+    /// For the renderer to put together, the pictures are the same, and black past the
+    /// stride where the surface is wider.
+    #[test]
+    fn a_picture_for_the_renderer_is_the_one_decoded() {
+        use remote::VideoSource;
+        let (mut plain, mut whole) = (H264Decoder::open(Backend::Software).unwrap(), H264Decoder::open(Backend::Software).unwrap());
+        for u in units() {
+            let v = whole.decode_video(u, 64).unwrap().expect("a picture per unit");
+            let p = plain.decode(u).unwrap().unwrap();
+            assert_eq!((v.size(), v.bytes(), v.dmabuf().is_none()), ((64, 64), 64 * 96, true));
+            let made = v.nv12().unwrap();
+            assert_eq!(made.luma, luma(&p));
+            let pairs: Vec<u8> = (0..32).flat_map(|y| (0..32).flat_map(move |x| [(1, y, x), (2, y, x)])).map(|(i, y, x)| p.planes[i][y * p.strides[i] as usize + x]).collect();
+            assert_eq!(made.chroma, pairs);
+        }
+        assert!(!video::stayed());
     }
 
     /// A decoder refuses a stream whose pictures are larger than its surface, and takes

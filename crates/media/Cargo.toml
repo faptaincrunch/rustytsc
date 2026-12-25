@@ -9,6 +9,11 @@ license.workspace = true
 publish = false
 build = "build.rs"
 
+[dependencies]
+# What a picture for the GPU is (`remote::VideoSource`).
+remote = { path = "../remote" }
+libc = "0.2"
+
 [build-dependencies]
 bindgen = "0.73"
 pkg-config = "0.3"

@@ -25,6 +25,7 @@ use wayland_egl::WlEglSurface;
 use crate::desktop::Desktop;
 
 mod compositor;
+mod video;
 
 type Egl = egl::DynamicInstance<egl::EGL1_4>;
 
@@ -218,6 +219,8 @@ pub struct Gpu {
     sharp_locs: SharpLocs,
     vao: glow::VertexArray,
     texture: glow::Texture,
+    /// To read decoded video where it is, if the driver can.
+    import: Option<video::Import>,
     /// Desktop (texture) size.
     size: (u32, u32),
     /// The largest texture the GPU takes (GL_MAX_TEXTURE_SIZE), each way.
@@ -391,6 +394,7 @@ impl Gpu {
             let _ = egl.make_current(display, NO_SURFACE, NO_SURFACE, None);
             let _ = egl.destroy_context(display, context);
         })?;
+        gpu.import = video::Import::new(&egl, display, &exts, &gpu.gl);
         gpu.swap_damage = ["KHR", "EXT"].into_iter().find_map(|v| {
             exts.split(' ').any(|e| e == format!("EGL_{v}_swap_buffers_with_damage")).then(|| egl.get_proc_address(&format!("eglSwapBuffersWithDamage{v}"))).flatten()
                 // SAFETY: the extension's entry point, with the signature it defines.
@@ -447,6 +451,7 @@ impl Gpu {
             sharp_locs,
             vao,
             texture,
+            import: None,
             size: (0, 0),
             max_texture,
             mips_stale: true,

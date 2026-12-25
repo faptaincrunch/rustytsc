@@ -219,6 +219,96 @@ pub fn halved(width: usize, height: usize, yuv: &[u8]) -> Option<Vec<u8>> {
     Some(out)
 }
 
+/// A decoded video picture, 4:2:0: in memory, or still where the GPU decoded it. It holds
+/// what it needs for as long as it lives, on whatever thread.
+pub trait VideoSource: Send + Sync + std::fmt::Debug {
+    /// The size of its brightness plane, both even. (Its colour pairs are half that.)
+    fn size(&self) -> (u32, u32);
+    /// The memory it holds, wherever that is.
+    fn bytes(&self) -> usize;
+    /// Its planes where the GPU decoded them, for the renderer to read in place.
+    fn dmabuf(&self) -> Option<Dmabuf>;
+    /// Its planes in memory, copied back from the GPU if they are there.
+    fn nv12(&self) -> Result<std::borrow::Cow<'_, Nv12>, String>;
+    /// The renderer couldn't use [`VideoSource::dmabuf`]: later pictures are to come in
+    /// memory.
+    fn refused(&self, why: &str);
+}
+
+/// A picture's planes in memory, rows packed: the brightness, and the colours in pairs,
+/// each plane as wide in bytes as the picture is in pixels.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Nv12 {
+    pub luma: Vec<u8>,
+    pub chroma: Vec<u8>,
+}
+
+/// A picture's two planes in the GPU's memory (Linux dma-buf). The descriptors belong to
+/// the [`VideoSource`] and are open for as long as it lives.
+#[derive(Debug, Clone, Copy)]
+pub struct Dmabuf {
+    pub planes: [DmabufPlane; 2],
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct DmabufPlane {
+    /// The DRM format of its pixels: R8 for the brightness, GR88 for the colours.
+    pub fourcc: u32,
+    pub modifier: u64,
+    pub fd: i32,
+    pub offset: u32,
+    pub pitch: u32,
+}
+
+/// A shared [`VideoSource`]; equal only to itself.
+#[derive(Debug, Clone)]
+pub struct VideoPicture(pub std::sync::Arc<dyn VideoSource>);
+
+impl PartialEq for VideoPicture {
+    fn eq(&self, other: &Self) -> bool {
+        std::sync::Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+/// What a video picture holds of the surface's (MS-RDPEGFX 3.3.8.3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VideoPart {
+    /// The brightness, and a colour for each two by two pixels.
+    Luma,
+    /// The colours AVC444 left out of that one, in version 1's order or version 2's.
+    ChromaV1,
+    ChromaV2,
+}
+
+/// One picture put into `rects` of a surface's YUV 4:4:4 planes, which the GPU keeps.
+#[derive(Debug, Clone, PartialEq)]
+pub struct VideoStep {
+    pub part: VideoPart,
+    pub picture: VideoPicture,
+    /// The width [`VideoPart::ChromaV2`]'s halves and quarters are of.
+    pub total: u32,
+    pub rects: Vec<Rect>,
+}
+
+impl VideoStep {
+    /// The step's brightness is one value all over. False for a picture that isn't in
+    /// memory: that isn't known without copying it.
+    pub fn uniform(&self) -> bool {
+        if self.picture.0.dmabuf().is_some() {
+            return false;
+        }
+        let (Ok(p), width) = (self.picture.0.nv12(), self.picture.0.size().0 as usize) else { return false };
+        let mut first = None;
+        !self.rects.is_empty()
+            && self.rects.iter().all(|r| {
+                (r.y..r.y + r.height).step_by(7).all(|y| {
+                    let at = y as usize * width + r.x as usize;
+                    p.luma.get(at..at + r.width as usize).is_some_and(|row| row.iter().step_by(61).all(|&v| v.abs_diff(*first.get_or_insert(v)) <= 3))
+                })
+            })
+    }
+}
+
 /// One step for the GPU, in the order the server sent them. Rectangles are in surface
 /// coordinates and already checked against the surface.
 #[derive(Debug, Clone, PartialEq)]
@@ -248,6 +338,10 @@ pub enum GfxOp {
     /// ([`Planes::chroma`]), rows packed. The GPU fills in and converts. (Not
     /// [`GfxOp::UploadYuv`]'s arithmetic, which is FreeRDP's to the bit.)
     UploadPlanes { id: u16, rect: Rect, yuv: Vec<u8>, planes: Planes },
+    /// Decoded H.264 put together on the GPU: each step writes to the surface's YUV 4:4:4
+    /// planes, then `rects` of them are shown, converted as [`GfxOp::UploadYuv`]'s are
+    /// (`filter` too).
+    Video { id: u16, steps: Vec<VideoStep>, rects: Vec<Rect>, filter: bool },
     /// Fill `rects` with one colour (B, G, R, A; A is 255 on surfaces without alpha).
     Fill { id: u16, rects: Vec<Rect>, bgra: [u8; 4] },
     /// New alpha only: `alpha` holds `rect.width`×`rect.height` values, rows packed;
@@ -272,6 +366,9 @@ impl GfxOp {
             Self::Upload { bgra, .. } => bgra.len(),
             Self::UploadAlpha { alpha, .. } => alpha.len(),
             Self::UploadYuv { yuv, .. } | Self::UploadPlanes { yuv, .. } => yuv.len(),
+            Self::Video { steps, rects, .. } => {
+                rects.len() * size_of::<Rect>() + steps.iter().map(|s| size_of::<VideoStep>() + s.rects.len() * size_of::<Rect>() + s.picture.0.bytes()).sum::<usize>()
+            }
             Self::Fill { rects, .. } => rects.len() * size_of::<Rect>(),
             Self::Copy { to, .. } | Self::FromCache { to, .. } => to.len() * size_of::<(i32, i32)>(),
             Self::Reset { .. }
@@ -299,6 +396,7 @@ impl GfxOp {
             Self::MapWindow { surface, .. } => 2 * area(surface.0, surface.1),
             Self::Upload { rect, .. } | Self::UploadYuv { rect, .. } | Self::UploadPlanes { rect, .. } | Self::UploadAlpha { rect, .. } | Self::ToCache { rect, .. } => of(rect),
             Self::Fill { rects, .. } => rects.iter().map(of).sum::<u64>().max(LEAST_COVER),
+            Self::Video { steps, rects, .. } => steps.iter().flat_map(|s| &s.rects).chain(rects).map(of).sum::<u64>().max(LEAST_COVER),
             // Within one surface: once more, by way of another texture.
             Self::Copy { src, dst, rect, to } => of(rect) * (to.len() as u64 + u64::from(src == dst)).max(1),
             Self::FromCache { width, height, to, .. } => area(*width, *height) * (to.len() as u64).max(1),

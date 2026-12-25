@@ -287,6 +287,7 @@ impl App {
         // H.264 decoding: ours on the GPU path (once a picture came), else FreeRDP's.
         let pipeline = self.gpu.as_ref().is_some_and(|g| g.pipeline_active());
         let decode = match media::active_backend() {
+            Some(b) if pipeline && media::video::stayed() => format!("H.264 {}, kept on the GPU without a copy", b.name()),
             Some(b) if pipeline => format!("H.264 {}, YUV to RGB on the GPU", b.name()),
             _ if pipeline => "GPU graphics pipeline (no H.264 yet)".into(),
             _ => "FreeRDP on the CPU (GDI)".into(),

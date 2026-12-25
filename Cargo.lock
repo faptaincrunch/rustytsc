@@ -980,7 +980,9 @@ name = "media"
 version = "1.5.1"
 dependencies = [
  "bindgen",
+ "libc",
  "pkg-config",
+ "remote",
 ]
 
 [[package]]

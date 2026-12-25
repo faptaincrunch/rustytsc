@@ -307,8 +307,8 @@ fn moved(op: GfxOp, dx: i32) -> Option<GfxOp> {
         GfxOp::Fill { rects, bgra, .. } => GfxOp::Fill { id: SURFACE, rects: rects.into_iter().map(at).collect(), bgra },
         GfxOp::Copy { rect, to, .. } => GfxOp::Copy { src: SURFACE, dst: SURFACE, rect: at(rect), to: to.into_iter().map(|(x, y)| (x + dx, y)).collect() },
         // A screen's own surface, and what our connections never send (a cache, a
-        // window of its own).
-        GfxOp::Reset { .. } | GfxOp::Create { .. } | GfxOp::Delete { .. } | GfxOp::Map { .. } | GfxOp::MapWindow { .. } | GfxOp::ToCache { .. } | GfxOp::FromCache { .. } | GfxOp::Evict { .. } => return None,
+        // window of its own, video in steps).
+        GfxOp::Video { .. } | GfxOp::Reset { .. } | GfxOp::Create { .. } | GfxOp::Delete { .. } | GfxOp::Map { .. } | GfxOp::MapWindow { .. } | GfxOp::ToCache { .. } | GfxOp::FromCache { .. } | GfxOp::Evict { .. } => return None,
     })
 }
 
