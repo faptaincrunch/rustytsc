@@ -75,6 +75,7 @@ fn vendored() -> Vec<PathBuf> {
     let watch = git_dir(&src).map(|d| d.join("HEAD")).filter(|h| h.is_file()).unwrap_or_else(|| src.clone());
     println!("cargo:rerun-if-changed={}", watch.display());
 
+    let src = patched(&src, &manifest.join("patches"));
     let mut cfg = cmake::Config::new(&src);
     cfg.generator("Ninja").profile("RelWithDebInfo");
     if let Ok(jobs) = env::var("FREERDP_SYS_JOBS") {
@@ -201,6 +202,58 @@ fn vendored() -> Vec<PathBuf> {
 
     let inc = dst.join("include");
     vec![inc.join("freerdp3"), inc.join("winpr3")]
+}
+
+/// A copy of the FreeRDP sources at `src` in `OUT_DIR`, with every `*.patch` of `patches`
+/// applied in the order of their names: `vendor/FreeRDP` is a submodule at a release of
+/// FreeRDP's, and stays as it is. Panics if one doesn't apply (a new FreeRDP: adapt the
+/// patch, or drop it if FreeRDP has the change).
+#[cfg(feature = "vendored")]
+fn patched(src: &std::path::Path, patches: &std::path::Path) -> PathBuf {
+    println!("cargo:rerun-if-changed={}", patches.display());
+    let to = PathBuf::from(env::var("OUT_DIR").unwrap()).join("freerdp-src");
+    if to.exists() {
+        std::fs::remove_dir_all(&to).unwrap_or_else(|e| panic!("{}: {e}", to.display()));
+    }
+    copy_tree(src, &to).unwrap_or_else(|e| panic!("copying {} to {}: {e}", src.display(), to.display()));
+    let mut files: Vec<PathBuf> = std::fs::read_dir(patches)
+        .unwrap_or_else(|e| panic!("{}: {e}", patches.display()))
+        .map(|f| f.unwrap().path())
+        .filter(|f| f.extension().is_some_and(|x| x == "patch"))
+        .collect();
+    files.sort();
+    for file in files {
+        let done = std::process::Command::new("patch")
+            .args(["-p1", "--forward", "--fuzz=0", "--batch", "-i"])
+            .arg(&file)
+            .current_dir(&to)
+            .status()
+            .unwrap_or_else(|e| panic!("running `patch` (is it installed?): {e}"));
+        assert!(done.success(), "{} doesn't apply to vendor/FreeRDP", file.display());
+    }
+    to
+}
+
+/// Copy the directory `from` to `to`, without git's own files.
+#[cfg(feature = "vendored")]
+fn copy_tree(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(to)?;
+    for entry in std::fs::read_dir(from)? {
+        let entry = entry?;
+        let (path, dest) = (entry.path(), to.join(entry.file_name()));
+        if entry.file_name() == ".git" {
+            continue;
+        }
+        let kind = entry.file_type()?;
+        if kind.is_dir() {
+            copy_tree(&path, &dest)?;
+        } else if kind.is_symlink() {
+            std::os::unix::fs::symlink(std::fs::read_link(&path)?, &dest)?;
+        } else {
+            std::fs::copy(&path, &dest)?;
+        }
+    }
+    Ok(())
 }
 
 /// The compiler's and the linker's protections for the code that reads what a server
