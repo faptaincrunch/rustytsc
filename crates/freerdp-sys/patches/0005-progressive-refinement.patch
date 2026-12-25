@@ -1,0 +1,398 @@
+--- a/libfreerdp/codec/progressive.c
++++ b/libfreerdp/codec/progressive.c
+@@ -55,16 +55,25 @@
+ 
+ #define TAG FREERDP_TAG("codec.progressive")
+ 
++/* A stream of bits, the first one on top of `bits`. Past its end it yields zeros. */
+ typedef struct
+ {
+-	BOOL nonLL;
+-	wBitStream* srl;
+-	wBitStream* raw;
++	const BYTE* next;
++	const BYTE* end;
++	UINT64 bits;
++	UINT32 count; /* bits in `bits` */
++	size_t left;  /* bits not read yet; 0 past the end */
++} RFX_PROGRESSIVE_BITS;
++
++typedef struct
++{
++	RFX_PROGRESSIVE_BITS srl;
++	RFX_PROGRESSIVE_BITS raw;
+ 
+ 	/* SRL state */
+ 
+ 	UINT32 kp;
+-	int nz;
++	UINT32 nz;
+ 	BOOL mode;
+ } RFX_PROGRESSIVE_UPGRADE_STATE;
+ 
+@@ -1121,54 +1130,70 @@
+ 	return rc;
+ }
+ 
+-static inline INT16 progressive_rfx_srl_read(RFX_PROGRESSIVE_UPGRADE_STATE* WINPR_RESTRICT state,
+-                                             UINT32 numBits)
++static inline void progressive_bits_attach(RFX_PROGRESSIVE_BITS* WINPR_RESTRICT b,
++                                           const BYTE* WINPR_RESTRICT data, UINT32 length)
+ {
+-	WINPR_ASSERT(state);
+-
+-	wBitStream* bs = state->srl;
+-	WINPR_ASSERT(bs);
++	b->next = data;
++	b->end = data + length;
++	b->bits = 0;
++	b->count = 0;
++	b->left = 8ull * length;
++}
+ 
+-	if (state->nz)
++/* The next n bits, at most 31 */
++static inline UINT32 progressive_bits_read(RFX_PROGRESSIVE_BITS* WINPR_RESTRICT b, UINT32 n)
++{
++	if (b->count < n)
+ 	{
+-		state->nz--;
+-		return 0;
++		if (b->end - b->next >= 4)
++		{
++			const UINT64 more = winpr_Data_Get_UINT32_BE(b->next);
++			b->bits |= more << (32 - b->count);
++			b->next += 4;
++			b->count += 32;
++		}
++		else
++		{
++			while (b->next < b->end)
++			{
++				b->bits |= (UINT64)*b->next++ << (56 - b->count);
++				b->count += 8;
++			}
++			if (b->count < n)
++				b->count = 64; /* zeros from here on */
++		}
+ 	}
++	const UINT32 value = (UINT32)(b->bits >> 32 >> (32 - n));
++	b->bits <<= n;
++	b->count -= n;
++	b->left -= MIN(b->left, n);
++	return value;
++}
+ 
+-	const UINT32 k = state->kp / 8;
++/* The refinement of a coefficient that was 0 so far, where no run of zeros is under way */
++static inline INT32 progressive_rfx_srl_read(RFX_PROGRESSIVE_UPGRADE_STATE* WINPR_RESTRICT state,
++                                             UINT32 numBits)
++{
++	RFX_PROGRESSIVE_BITS* bs = &state->srl;
+ 
+ 	if (!state->mode)
+ 	{
+ 		/* zero encoding */
+-		const UINT32 bit = (bs->accumulator & 0x80000000) ? 1 : 0;
+-		BitStream_Shift(bs, 1);
++		const UINT32 k = state->kp / 8;
+ 
+-		if (!bit)
++		if (!progressive_bits_read(bs, 1))
+ 		{
+-			/* '0' bit, nz >= (1 << k), nz = (1 << k) */
+-			state->nz = (1 << k);
+-			state->kp += 4;
+-
+-			if (state->kp > 80)
+-				state->kp = 80;
+-
+-			state->nz--;
++			/* '0' bit: a run of 1 << k zeros, this one included */
++			state->nz = (1u << k) - 1;
++			state->kp = MIN(state->kp + 4, 80);
+ 			return 0;
+ 		}
+-		else
+-		{
+-			/* '1' bit, nz < (1 << k), nz = next k bits */
+-			state->nz = 0;
+-			state->mode = 1; /* unary encoding is next */
+-
+-			if (k)
+-			{
+-				bs->mask = ((1u << k) - 1);
+-				state->nz =
+-				    WINPR_ASSERTING_INT_CAST(int16_t, ((bs->accumulator >> (32u - k)) & bs->mask));
+-				BitStream_Shift(bs, k);
+-			}
+ 
++		/* '1' bit: a shorter run, its length in k bits, then unary encoding */
++		state->mode = TRUE;
++		if (k)
++		{
++			state->nz = progressive_bits_read(bs, k);
+ 			if (state->nz)
+ 			{
+ 				state->nz--;
+@@ -1177,16 +1202,10 @@
+ 		}
+ 	}
+ 
+-	state->mode = 0; /* zero encoding is next */
++	state->mode = FALSE; /* zero encoding is next */
+ 	/* unary encoding */
+-	/* read sign bit */
+-	const UINT32 sign = (bs->accumulator & 0x80000000) ? 1 : 0;
+-	BitStream_Shift(bs, 1);
+-
+-	if (state->kp < 6)
+-		state->kp = 0;
+-	else
+-		state->kp -= 6;
++	const UINT32 sign = progressive_bits_read(bs, 1);
++	state->kp = (state->kp < 6) ? 0 : state->kp - 6;
+ 
+ 	if (numBits == 1)
+ 		return sign ? -1 : 1;
+@@ -1196,19 +1215,14 @@
+ 
+ 	while (mag < max)
+ 	{
+-		/* Past its end the stream only yields '0' bits, the unary code would never terminate.
+-		 * Compare position and length directly, earlier unchecked reads may already have moved
+-		 * position past length and BitStream_GetRemainingLength would wrap. */
+-		if (bs->position >= bs->length)
++		/* Past its end the stream only yields '0' bits, the unary code would never terminate. */
++		if (bs->left == 0)
+ 		{
+ 			mag = max;
+ 			break;
+ 		}
+ 
+-		const UINT32 bit = (bs->accumulator & 0x80000000) ? 1 : 0;
+-		BitStream_Shift(bs, 1);
+-
+-		if (bit)
++		if (progressive_bits_read(bs, 1))
+ 			break;
+ 
+ 		mag++;
+@@ -1216,46 +1230,7 @@
+ 
+ 	if (mag > INT16_MAX)
+ 		mag = INT16_MAX;
+-	return (INT16)(sign ? -1 * (int)mag : (INT16)mag);
+-}
+-
+-static inline int
+-progressive_rfx_upgrade_state_finish(RFX_PROGRESSIVE_UPGRADE_STATE* WINPR_RESTRICT state)
+-{
+-	UINT32 pad = 0;
+-	wBitStream* srl = nullptr;
+-	wBitStream* raw = nullptr;
+-	if (!state)
+-		return -1;
+-
+-	srl = state->srl;
+-	raw = state->raw;
+-	/* Read trailing bits from RAW/SRL bit streams */
+-	pad = (raw->position % 8) ? (8 - (raw->position % 8)) : 0;
+-
+-	if (pad)
+-		BitStream_Shift(raw, pad);
+-
+-	pad = (srl->position % 8) ? (8 - (srl->position % 8)) : 0;
+-
+-	if (pad)
+-		BitStream_Shift(srl, pad);
+-
+-	if (BitStream_GetRemainingLength(srl) == 8)
+-		BitStream_Shift(srl, 8);
+-
+-	return 1;
+-}
+-
+-static inline int16_t rawShift(wBitStream* raw, UINT32 numBits)
+-{
+-	WINPR_ASSERT(raw);
+-	WINPR_ASSERT(numBits > 0);
+-
+-	raw->mask = ((1u << numBits) - 1);
+-	const int16_t input = (int16_t)((raw->accumulator >> (32 - numBits)) & raw->mask);
+-	BitStream_Shift(raw, numBits);
+-	return input;
++	return sign ? -(INT32)mag : (INT32)mag;
+ }
+ 
+ WINPR_ATTR_NODISCARD
+@@ -1274,49 +1249,57 @@
+ 	return TRUE;
+ }
+ 
++/* The coefficients from `index` on that are 0 so far, up to `most` */
++static inline UINT32 progressive_rfx_zeros(const INT16* WINPR_RESTRICT sign, UINT32 index,
++                                           UINT32 most)
++{
++	UINT32 n = 0;
++	for (; n + 16 <= most; n += 16)
++	{
++		UINT64 four[4];
++		memcpy(four, &sign[index + n], sizeof(four));
++		if (four[0] | four[1] | four[2] | four[3])
++			break;
++	}
++	while ((n < most) && (sign[index + n] == 0))
++		n++;
++	return n;
++}
++
+ static inline int progressive_rfx_upgrade_block(RFX_PROGRESSIVE_UPGRADE_STATE* WINPR_RESTRICT state,
+                                                 INT16* WINPR_RESTRICT buffer,
+                                                 INT16* WINPR_RESTRICT sign, UINT32 length,
+-                                                UINT32 shift, WINPR_ATTR_UNUSED UINT32 bitPos,
+-                                                UINT32 numBits)
++                                                UINT32 shift, UINT32 numBits, BOOL nonLL)
+ {
+ 	if (numBits < 1)
+ 		return 1;
+ 
+-	wBitStream* raw = state->raw;
+-	int32_t input = 0;
+-
+-	if (!state->nonLL)
+-	{
+-		for (UINT32 index = 0; index < length; index++)
+-		{
+-			input = rawShift(raw, numBits);
+-
+-			if (!progressive_rfx_upgrade_coefficient(&buffer[index], input, shift))
+-				return -1;
+-		}
+-
+-		return 1;
+-	}
+-
+ 	for (UINT32 index = 0; index < length; index++)
+ 	{
+-		if (sign[index] > 0)
++		int32_t input = 0;
++
++		if (!nonLL)
++			input = (int16_t)progressive_bits_read(&state->raw, numBits);
++		else if (sign[index] != 0)
+ 		{
+-			/* sign > 0, read from raw */
+-			input = rawShift(raw, numBits);
++			input = (int16_t)progressive_bits_read(&state->raw, numBits);
++			if (sign[index] < 0)
++				input = -input;
+ 		}
+-		else if (sign[index] < 0)
++		else if (state->nz)
+ 		{
+-			/* sign < 0, read from raw */
+-			input = rawShift(raw, numBits);
+-			input *= -1;
++			/* a run of zeros changes nothing: go to its end, or to the next that isn't 0 */
++			const UINT32 run = progressive_rfx_zeros(sign, index, MIN(state->nz, length - index));
++			state->nz -= run;
++			index += run - 1;
++			continue;
+ 		}
+ 		else
+ 		{
+-			/* sign == 0, read from srl */
+ 			input = progressive_rfx_srl_read(state, numBits);
+ 			sign[index] = WINPR_ASSERTING_INT_CAST(int16_t, input);
++			if (input == 0)
++				continue;
+ 		}
+ 
+ 		if (!progressive_rfx_upgrade_coefficient(&buffer[index], input, shift))
+@@ -1329,70 +1312,57 @@
+ static inline int progressive_rfx_upgrade_component(
+     PROGRESSIVE_CONTEXT* WINPR_RESTRICT progressive,
+     const RFX_COMPONENT_CODEC_QUANT* WINPR_RESTRICT shift,
+-    const RFX_COMPONENT_CODEC_QUANT* WINPR_RESTRICT bitPos,
++    WINPR_ATTR_UNUSED const RFX_COMPONENT_CODEC_QUANT* WINPR_RESTRICT bitPos,
+     const RFX_COMPONENT_CODEC_QUANT* WINPR_RESTRICT numBits, INT16* WINPR_RESTRICT buffer,
+     INT16* WINPR_RESTRICT current, INT16* WINPR_RESTRICT sign, const BYTE* WINPR_RESTRICT srlData,
+     UINT32 srlLen, const BYTE* WINPR_RESTRICT rawData, UINT32 rawLen, BOOL coeffDiff,
+     WINPR_ATTR_UNUSED BOOL subbandDiff, BOOL extrapolate)
+ {
+ 	int rc = 0;
+-	wBitStream s_srl = WINPR_C_ARRAY_INIT;
+-	wBitStream s_raw = WINPR_C_ARRAY_INIT;
+ 	RFX_PROGRESSIVE_UPGRADE_STATE state = WINPR_C_ARRAY_INIT;
+ 
+ 	state.kp = 8;
+-	state.mode = 0;
+-	state.srl = &s_srl;
+-	state.raw = &s_raw;
+-	BitStream_Attach(state.srl, srlData, srlLen);
+-	BitStream_Fetch(state.srl);
+-	BitStream_Attach(state.raw, rawData, rawLen);
+-	BitStream_Fetch(state.raw);
+-
+-	state.nonLL = TRUE;
+-	rc = progressive_rfx_upgrade_block(&state, &current[0], &sign[0], 1023, shift->HL1, bitPos->HL1,
+-	                                   numBits->HL1); /* HL1 */
++	progressive_bits_attach(&state.srl, srlData, srlLen);
++	progressive_bits_attach(&state.raw, rawData, rawLen);
++
++	rc = progressive_rfx_upgrade_block(&state, &current[0], &sign[0], 1023, shift->HL1,
++	                                   numBits->HL1, TRUE); /* HL1 */
+ 	if (rc < 0)
+ 		return rc;
+ 	rc = progressive_rfx_upgrade_block(&state, &current[1023], &sign[1023], 1023, shift->LH1,
+-	                                   bitPos->LH1, numBits->LH1); /* LH1 */
++	                                   numBits->LH1, TRUE); /* LH1 */
+ 	if (rc < 0)
+ 		return rc;
+ 	rc = progressive_rfx_upgrade_block(&state, &current[2046], &sign[2046], 961, shift->HH1,
+-	                                   bitPos->HH1, numBits->HH1); /* HH1 */
++	                                   numBits->HH1, TRUE); /* HH1 */
+ 	if (rc < 0)
+ 		return rc;
+ 	rc = progressive_rfx_upgrade_block(&state, &current[3007], &sign[3007], 272, shift->HL2,
+-	                                   bitPos->HL2, numBits->HL2); /* HL2 */
++	                                   numBits->HL2, TRUE); /* HL2 */
+ 	if (rc < 0)
+ 		return rc;
+ 	rc = progressive_rfx_upgrade_block(&state, &current[3279], &sign[3279], 272, shift->LH2,
+-	                                   bitPos->LH2, numBits->LH2); /* LH2 */
++	                                   numBits->LH2, TRUE); /* LH2 */
+ 	if (rc < 0)
+ 		return rc;
+ 	rc = progressive_rfx_upgrade_block(&state, &current[3551], &sign[3551], 256, shift->HH2,
+-	                                   bitPos->HH2, numBits->HH2); /* HH2 */
++	                                   numBits->HH2, TRUE); /* HH2 */
+ 	if (rc < 0)
+ 		return rc;
+ 	rc = progressive_rfx_upgrade_block(&state, &current[3807], &sign[3807], 72, shift->HL3,
+-	                                   bitPos->HL3, numBits->HL3); /* HL3 */
++	                                   numBits->HL3, TRUE); /* HL3 */
+ 	if (rc < 0)
+ 		return rc;
+ 	rc = progressive_rfx_upgrade_block(&state, &current[3879], &sign[3879], 72, shift->LH3,
+-	                                   bitPos->LH3, numBits->LH3); /* LH3 */
++	                                   numBits->LH3, TRUE); /* LH3 */
+ 	if (rc < 0)
+ 		return rc;
+ 	rc = progressive_rfx_upgrade_block(&state, &current[3951], &sign[3951], 64, shift->HH3,
+-	                                   bitPos->HH3, numBits->HH3); /* HH3 */
++	                                   numBits->HH3, TRUE); /* HH3 */
+ 	if (rc < 0)
+ 		return rc;
+-
+-	state.nonLL = FALSE;
+ 	rc = progressive_rfx_upgrade_block(&state, &current[4015], &sign[4015], 81, shift->LL3,
+-	                                   bitPos->LL3, numBits->LL3); /* LL3 */
+-	if (rc < 0)
+-		return rc;
+-	rc = progressive_rfx_upgrade_state_finish(&state);
++	                                   numBits->LL3, FALSE); /* LL3 */
+ 	if (rc < 0)
+ 		return rc;
+ 	return progressive_rfx_dwt_2d_decode(progressive, buffer, current, coeffDiff, extrapolate,
