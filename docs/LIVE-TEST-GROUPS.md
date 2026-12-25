@@ -382,7 +382,7 @@ The whole live test in run order: 120 groups, one connection each. Each group li
   1. **U13** The manager started from the command line closes alone
 
 ## 61. `tabs`: connections in tabs of the manager
-- Setup: `rustytsc --manager`, the file imported into the throwaway directory.
+- Setup: `rustytsc --manager`, the file (windowed) imported into the throwaway directory.
 - Without anyone, in part: scripts/display-smoke.sh: U14's tab at its size, its resize and the pointer, on our own test server; scripts/input-smoke.sh: the pointer locked in the app.
 - Needs you, in order:
   1. **U14** A connection in a tab of the manager
@@ -400,7 +400,7 @@ The whole live test in run order: 120 groups, one connection each. Each group li
   1. **U16** Several monitors in a window like the manager's
 
 ## 64. `tab-clipboard`: the clipboard in a tab and a window like the manager's
-- Setup: `rustytsc --manager`, the file imported with `--allow=clipboard`.
+- Setup: `rustytsc --manager`, the file (windowed) imported with `--allow=clipboard`.
 - Without anyone, in part: scripts/clip-smoke.sh: text both ways in the manager's tab and, after Move to Windows, in the session's own window; and between a session of its own and the tab (review finding 32).
 - Needs you, in order:
   1. **U17** The clipboard in a tab and a window like the manager's
@@ -413,14 +413,14 @@ The whole live test in run order: 120 groups, one connection each. Each group li
 
 ## 66. `questions`: questions over the window showing the connection
 - On the test server: no remote computer or account needed.
-- Setup: `rustytsc --manager`, the file (always ask for credentials) imported.
+- Setup: `rustytsc --manager`, the file (windowed, always ask for credentials) imported.
 - Without anyone, in part: scripts/launcher-smoke.sh: U18 (a window that stays after its session is issue #25).
 - Needs you, in order:
   1. **U18** Questions over the window showing the connection
 
 ## 67. `two-tabs`: two connections at once, in two tabs
 - On the test server: no remote computer or account needed.
-- Setup: `rustytsc --manager`, the file imported twice (U20 and U20 (2)).
+- Setup: `rustytsc --manager`, the file (windowed) imported twice (U20 and U20 (2)).
 - Without anyone, in part: scripts/launcher-smoke.sh: U20.
 - Needs you, in order:
   1. **U20** Two connections at once, in two tabs
@@ -435,7 +435,7 @@ The whole live test in run order: 120 groups, one connection each. Each group li
 
 ## 70. `manager-close`: closing the manager with tabs open asks first
 - On the test server: no remote computer or account needed.
-- Setup: `rustytsc --manager`, the file imported twice (U23 and U23 (2)).
+- Setup: `rustytsc --manager`, the file (windowed) imported twice (U23 and U23 (2)).
 - Needs you, in order:
   1. **U23** Closing the manager with tabs open asks first
 
@@ -447,7 +447,7 @@ The whole live test in run order: 120 groups, one connection each. Each group li
   1. **U24** The app's preferences: the directory's password and lock
 
 ## 72. `tab-shortcuts`: shortcuts to the remote in a tab and a window like the manager's
-- Setup: `rustytsc --manager`, the file (`keyboardhook:i:1`) imported. Skipped where the compositor can't pass shortcuts on.
+- Setup: `rustytsc --manager`, the file (windowed, `keyboardhook:i:1`) imported. Skipped where the compositor can't pass shortcuts on.
 - Without anyone, in part: scripts/shortcut-smoke.sh: U19, on the Sample.
 - Needs you, in order:
   1. **U19** Shortcuts to the remote in a tab and a window like the manager's (keyboardhook 1)
@@ -502,7 +502,7 @@ The whole live test in run order: 120 groups, one connection each. Each group li
   1. **U26** Trust These Settings…: settings from a file rustytsc didn't save, trusted after a question
 
 ## 84. `tab-locks-and-video`: lock keys in a tab, and a tab not shown while a video plays
-- Setup: `rustytsc --manager`, the file imported, `RUSTYTSC_DEBUG=host,frames`. A video on the remote.
+- Setup: `rustytsc --manager`, the file (windowed) imported, `RUSTYTSC_DEBUG=host,frames`. A video on the remote.
 - Without anyone, in part: scripts/classic-smoke.sh and scripts/gfx-smoke.sh, on our own test server: a hidden tab or window with video, and back (R8, D6).
 - Needs you, in order:
   1. **U27** Lock keys in a tab, and a tab not shown while a video plays
@@ -700,7 +700,7 @@ The whole live test in run order: 120 groups, one connection each. Each group li
   1. **K17** The remote computer's own screens are told of while a program is open *(terminal)*
 
 ## 120. `tab-reconnect`: the network cut with the session in a tab
-- Setup: `rustytsc --manager`, the case's file imported into a throwaway directory.
+- Setup: `rustytsc --manager`, the case's file (windowed) imported into a throwaway directory.
 - Without anyone: scripts/reconnect-smoke.sh has the reconnecting itself, in the session's own window.
 - Needs you, in order:
   1. **U30** A cut network, seen from a tab
