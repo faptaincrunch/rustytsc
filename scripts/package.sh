@@ -113,7 +113,7 @@ if [ "$deb" = 1 ]; then
     arch="$(dpkg --print-architecture)"
     # This fork's package: newer than the upstream release it is built from, and named after
     # the distro release whose libraries it needs.
-    deb_version="$version+v10.$(. /etc/os-release && echo "$ID$VERSION_ID")"
+    deb_version="$version+v11.$(. /etc/os-release && echo "$ID$VERSION_ID")"
     echo "==> Building the .deb ($arch)"
     work="$(mktemp -d)"
     mkdir -p "$work/debian"

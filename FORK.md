@@ -23,6 +23,7 @@ test machine.
 | RemoteFX Progressive decodes with SSE2 | 18 to 26% less processor time for a full-screen update | patch `0001`, `freerdp-sys/build.rs` |
 | Progressive hands out its tiles in batches | About 60% less processor time for the smallest update (typing), 35 to 40% for 8 tiles, little for large ones | patch `0002` |
 | Progressive keeps decoded pixels for a frame's tiles only | 14 to 25 MB less in a session at 2560x1440 | patch `0003` |
+| Progressive's refinements read bits and skip zeros faster | About half the processor time for a mostly white screen, 6 to 18% less for a very busy one | patch `0005` |
 | Give back the memory of GDI's picture | 14 MB less in a session at 2560x1440 | `freerdp/src/gfx.rs` |
 
 The first two together, in a real session (Windows 11, 2560x1440, video playing, 16 threads):
@@ -52,7 +53,8 @@ git cherry-pick vOLD..lean             # vOLD: the release lean is on now
 
 A commit that conflicts: adapt it if that takes minutes. Drop it (`git cherry-pick --skip`) if
 RustyTSC or FreeRDP now does the same, or if a patch needs real work again. Patches go from the
-last to the first: `0003` needs `0002` before it, and `0004` needs `0001`.
+last to the first: `0003` needs `0002` before it, `0004` needs `0001`, and `0005` needs
+`0003`.
 
 Raise the number after `+v` in `scripts/package.sh`, then run every check below.
 
@@ -86,6 +88,7 @@ pictures with each build, and compares every pixel. It answers for every patch:
 | `0002` | Processor time of a one-tile update, as in typing | 62% less | 25% |
 | `0003` | Memory of the decoder | 22% less | 10% |
 | `0004` | Processor time of a full-screen update | 2% less | not 5% slower: kept by choice, not for its gain |
+| `0005` | Processor time of a whole screen that is mostly white, with about as little data a tile as a real session | 49 to 55% less | 25% |
 
 GDI's picture has no command of its own: check 6 covers it.
 
@@ -121,5 +124,6 @@ These stay in older branches, in case they are wanted again.
 |---|---|---|
 | Full-color H.264 (AVC444v2) combined faster | Windows sends it only with a policy that isn't set | `lean-v8` |
 | Video kept on the graphics card | No difference in a real session: 2 to 4% of the data was H.264 | `gpu-video` |
+| FreeRDP arranged by a run of its decoder (PGO), and built for Zen 5 only | 0 to 8% more processor time on the test machine, not less | `try-tuned` |
 | Keyboard and mouse over UDP | Slower than TCP on a lossy link | `udp-input` |
 | The before-and-after switch and the video test | Only for measuring | `compare-decode`, `video-test` |
