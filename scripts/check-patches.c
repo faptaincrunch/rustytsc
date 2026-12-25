@@ -3,6 +3,7 @@
  * libfreerdp3 it is loaded with, and prints
  *   picture WxH HASH          a hash of every pixel after every update,
  *   update TILES CPU MEDIAN   processor time and median time of an update, in microseconds,
+ *   page CPU MEDIAN           the same for a whole screen of a mostly white page, little of it new,
  *   memory KB                 what the decoder holds after small updates at 2560x1440.
  * FreeRDP's own encoder makes the pictures. It sends each at once and without Windows'
  * "extrapolated" transform, so layer() rewrites its stream: a coarse first picture and two
@@ -59,6 +60,9 @@ static BYTE* put_bytes(BYTE* p, const BYTE* from, size_t n)
 	return p + n;
 }
 
+/* Whether most of the picture is empty: refinements are then a few bytes each. */
+static BOOL page;
+
 /* A refinement of tile `head` (its 7 bytes of quantizers, place and flags). */
 static BYTE* put_upgrade(BYTE* o, const BYTE* head, BYTE quality)
 {
@@ -69,7 +73,10 @@ static BYTE* put_upgrade(BYTE* o, const BYTE* head, BYTE quality)
 	*o++ = quality;
 	for (int k = 0; k < 6; k++) /* for Y, Cb and Cr: run-length data, then raw bits */
 	{
-		len[k] = (k & 1) ? 1200 : 300 + (UINT32)(rnd() % 200);
+		if (page)
+			len[k] = (k & 1) ? 16 : 4 + (UINT32)(rnd() % 24);
+		else
+			len[k] = (k & 1) ? 1200 : 300 + (UINT32)(rnd() % 200);
 		o = put(o, len[k], 2);
 	}
 	for (int k = 0; k < 6; k++)
@@ -135,7 +142,7 @@ static void draw(BYTE* px, UINT32 w, UINT32 h, UINT32 frame)
 	for (UINT32 y = 0; y < h; y++)
 		for (UINT32 x = 0; x < w; x++)
 		{
-			const BOOL ink = (x * 7 + y * 13 + frame * 31) / 9 % 11 < 4 && y / 3 % 5;
+			const BOOL ink = (!page || y / 64 % 4 == 1) && (x * 7 + y * 13 + frame * 31) / 9 % 11 < 4 && y / 3 % 5;
 			memset(px + 4 * ((size_t)y * w + x), ink ? 20 : 245, 4);
 		}
 }
@@ -271,6 +278,10 @@ int main(void)
 		open_desktop(&d, sizes[i][0], sizes[i][1]);
 		for (int n = 0; n < 6; n++) /* whole pictures and parts of them */
 			frame(&d, n % 2 ? (d.w + 1) / 2 : d.w, n % 3 ? (d.h + 1) / 2 : d.h, FALSE);
+		page = TRUE;
+		for (int n = 0; n < 3; n++)
+			frame(&d, d.w, d.h, FALSE);
+		page = FALSE;
 		printf("picture %ux%u %016llx\n", d.w, d.h, (unsigned long long)d.hash);
 		close_desktop(&d);
 	}
@@ -286,6 +297,14 @@ int main(void)
 		qsort(d.took, d.updates, sizeof(double), by_value);
 		printf("update %u %.0f %.0f\n", count, d.cpu / d.updates, d.took[d.updates / 2]);
 	}
+	page = TRUE;
+	d.updates = 0;
+	d.cpu = 0;
+	for (int n = 0; n < 30; n++)
+		frame(&d, d.w, d.h, TRUE);
+	qsort(d.took, d.updates, sizeof(double), by_value);
+	printf("page %.0f %.0f\n", d.cpu / d.updates, d.took[d.updates / 2]);
+	page = FALSE;
 	/* Whole pictures were shown; then small updates, as at a desk. */
 	for (int n = 0; n < 100; n++)
 		frame(&d, 256, 64, TRUE);
