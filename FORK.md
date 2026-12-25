@@ -119,5 +119,6 @@ These stay in older branches, in case they are wanted again.
 |---|---|---|
 | Full-color H.264 (AVC444v2) combined faster | Windows sends it only with a policy that isn't set | `lean-v8` |
 | Video kept on the graphics card | No difference in a real session: 2 to 4% of the data was H.264 | `gpu-video` |
+| Progressive with AVX2 | 0 to 3% less processor time; compiling all of FreeRDP for AVX2 processors gave no clear gain either | `try-avx2` |
 | Keyboard and mouse over UDP | Slower than TCP on a lossy link | `udp-input` |
 | The before-and-after switch and the video test | Only for measuring | `compare-decode`, `video-test` |
