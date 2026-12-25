@@ -1,13 +1,13 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
-  <defs><linearGradient id="g0" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f85b5b"/><stop offset="1" stop-color="#c81e1e"/></linearGradient></defs>
-  <rect x="108" y="186" width="40" height="30" rx="0" fill="#26303c"/>
-  <rect x="70" y="210" width="116" height="16" rx="8" fill="#26303c"/>
-  <rect x="12" y="30" width="232" height="162" rx="20" fill="#26303c"/>
+  <defs><linearGradient id="g0" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#e52b2b"/><stop offset="1" stop-color="#b91212"/></linearGradient></defs>
+  <rect x="108" y="186" width="40" height="30" rx="0" fill="#3f3f3f"/>
+  <rect x="70" y="210" width="116" height="16" rx="8" fill="#3f3f3f"/>
+  <rect x="12" y="30" width="232" height="162" rx="20" fill="#3f3f3f"/>
   <rect x="26" y="44" width="204" height="134" rx="9" fill="url(#g0)"/>
-  <rect x="46" y="64" width="116" height="80" rx="6" fill="#fff3f3"/>
-  <rect x="46" y="64" width="116" height="18" rx="6" fill="#fbc4c4"/>
-  <rect x="46" y="76" width="116" height="6" rx="0" fill="#fbc4c4"/>
-  <circle cx="194" cy="174" r="50" fill="#7f1d1d" stroke="#ffffff" stroke-width="8"/>
+  <rect x="46" y="64" width="116" height="80" rx="6" fill="#ffffff"/>
+  <rect x="46" y="64" width="116" height="18" rx="6" fill="#c4c4c4"/>
+  <rect x="46" y="76" width="116" height="6" rx="0" fill="#c4c4c4"/>
+  <circle cx="194" cy="174" r="50" fill="#6b6b6b" stroke="#ffffff" stroke-width="8"/>
   <polyline points="168,160 218,160" fill="none" stroke="#ffffff" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/>
   <polyline points="204,146 218,160 204,174" fill="none" stroke="#ffffff" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/>
   <polyline points="220,190 170,190" fill="none" stroke="#ffffff" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/>
