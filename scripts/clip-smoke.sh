@@ -960,7 +960,7 @@ if want U17; then
     U=$W/U17
     mkdir -p "$U/config/freerdp/server" "$U/data"
     cp "$W/rt.crt" "$U/config/freerdp/server/127.0.0.1_$RT_PORT.pem"
-    rt_rdp "$U/U17.rdp" "redirectclipboard:i:1"
+    rt_rdp "$U/U17.rdp" "screen mode id:i:1" "redirectclipboard:i:1"
     in_u17() { env XDG_CONFIG_HOME="$U/config" XDG_DATA_HOME="$U/data" TMPDIR="$W/tmp" XDG_CACHE_HOME="$W/cache" GDK_BACKEND=wayland "$@"; }
     MANAGER="rustytsc - Connection Manager"
     if [ ! -x "$BIN/rustytsc" ]; then

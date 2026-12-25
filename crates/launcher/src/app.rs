@@ -1217,7 +1217,7 @@ impl Launcher {
         let found = self.directory.borrow().as_ref().map(|s| s.dir.find(path));
         match found {
             // In a tab when the preferences say so (as the manager's Connect).
-            Some(Ok(id)) if self.prefs.get().files_open == crate::prefs::FilesOpen::Tab => {
+            Some(Ok(id)) if self.prefs.get().files_open == crate::prefs::FilesOpen::Tab && !self.is_full_screen(id) => {
                 let mut pass = pass.to_vec();
                 pass.push("--host-tab".into());
                 let Some(session) = self.connect_node_hosted(id, &pass, true) else { return };
@@ -1228,6 +1228,12 @@ impl Launcher {
             Some(Err(e)) => self.show_error(&format!("{e}."), None, None),
             None => {}
         }
+    }
+
+    /// Whether entry `node`'s size is full screen, as its settings show it: set there, in a
+    /// group above it, or by nothing (full screen is the default).
+    pub fn is_full_screen(&self, node: directory::NodeId) -> bool {
+        self.directory.borrow().as_ref().is_some_and(|s| shows_full_screen(&directory::resolve::to_rdp(&s.dir, node)))
     }
 
     /// Connect entry `id` of the open directory: its effective settings in a private
@@ -1669,7 +1675,17 @@ fn own_windows(switches: &[String], file: Option<&rdpfile::RdpFile>) -> bool {
     if switch(&["f", "app"]) || switches.iter().any(|s| s.starts_with("--app=")) {
         return true;
     }
-    file.is_some_and(|f| f.get_int("screen mode id") == Some(2) || f.get_int("remoteapplicationmode") == Some(1))
+    file.is_some_and(|f| full_screen(f) || f.get_int("remoteapplicationmode") == Some(1))
+}
+
+/// Whether `file` itself says full screen.
+fn full_screen(file: &rdpfile::RdpFile) -> bool {
+    file.get_int("screen mode id") == Some(2)
+}
+
+/// Whether a session of `file` is full screen: it says so, or says no size (the default).
+fn shows_full_screen(file: &rdpfile::RdpFile) -> bool {
+    file.get_int("screen mode id").is_none() || full_screen(file)
 }
 
 /// How much of a session's log the error dialog reads for its last lines.
@@ -1693,7 +1709,7 @@ fn log_end(path: &std::path::Path, max: u64) -> Option<String> {
 
 /// A connection file's windowed desktop size.
 fn file_size(file: &rdpfile::RdpFile) -> Option<(u32, u32)> {
-    if file.get_int("screen mode id") == Some(2) {
+    if full_screen(file) {
         return None;
     }
     let w = u32::try_from(file.get_int("desktopwidth")?).ok()?;
@@ -1732,7 +1748,7 @@ fn directory_account(provided: &mut Vec<(AuthKind, String, Zeroizing<String>)>, 
 
 #[cfg(test)]
 mod tests {
-    use super::{always_asks, directory_account, ending, first_open, log_end, own_windows, same_dialog, stand_in_for, windowed_size, Ending, Given, DISCONNECT_GRACE};
+    use super::{always_asks, directory_account, ending, first_open, log_end, own_windows, same_dialog, shows_full_screen, stand_in_for, windowed_size, Ending, Given, DISCONNECT_GRACE};
     use promptproto::{AuthKind, Privacy};
     use zeroize::Zeroizing;
 
@@ -1772,6 +1788,22 @@ mod tests {
         let full = file("screen mode id:i:2\ndesktopwidth:i:1600\ndesktopheight:i:900\n");
         assert!(own_windows(&[], Some(&full)) && windowed_size(&[], Some(&full)).is_none());
         assert!(own_windows(&[], Some(&file("remoteapplicationmode:i:1\n"))));
+    }
+
+    #[test]
+    fn an_entry_is_full_screen_when_its_settings_show_it() {
+        use directory::{resolve::to_rdp, Directory, Kind, Value};
+        let mut d = Directory::new();
+        let g = { let root = d.root; d.add_new(root, Kind::Group, "Work").unwrap() };
+        let pc = d.add(g, Kind::Connection, "PC").unwrap();
+        let set = |d: &mut Directory, id, v| drop(d.get_mut(id).unwrap().settings.insert("screen mode id".into(), Value::Int(v)));
+        assert!(shows_full_screen(&to_rdp(&d, pc)), "the default");
+        set(&mut d, g, 1);
+        assert!(!shows_full_screen(&to_rdp(&d, pc)));
+        set(&mut d, pc, 2);
+        assert!(shows_full_screen(&to_rdp(&d, pc)));
+        set(&mut d, pc, 1);
+        assert!(!shows_full_screen(&to_rdp(&d, pc)));
     }
 
     #[test]

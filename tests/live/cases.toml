@@ -1890,6 +1890,7 @@ no_connect = true
 before = ["--import={file}"]
 args = ["--manager"]
 env = { XDG_DATA_HOME = "local/livetest/directory-data" }
+rdp = { "screen mode id" = "i:1" }
 expect = [
     { see = "The manager's minimize, maximize and close work.", do = ["Restore it from the taskbar after each."] },
     { see = "A tab named U14 shows the desktop at the tab's size, sharp.", do = ["Double-click U14 (answer the dialogs, if any)."] },
@@ -1987,7 +1988,7 @@ group = "tab-clipboard"
 requires = ["launcher"]
 launcher = true
 no_connect = true
-rdp = { "redirectclipboard" = "i:1" }
+rdp = { "screen mode id" = "i:1", "redirectclipboard" = "i:1" }
 before = ["--import={file}", "--allow=clipboard"]
 args = ["--manager"]
 env = { XDG_DATA_HOME = "local/livetest/directory-data" }
@@ -2044,7 +2045,7 @@ test_server = true
 requires = ["launcher"]
 launcher = true
 no_connect = true
-rdp = { "prompt for credentials" = "i:1" }
+rdp = { "screen mode id" = "i:1", "prompt for credentials" = "i:1" }
 before = ["--import={file}"]
 args = ["--manager"]
 env = { XDG_DATA_HOME = "local/livetest/directory-data" }
@@ -2074,6 +2075,7 @@ no_connect = true
 before = ["--import={file}", "--import={file}"]
 args = ["--manager"]
 env = { XDG_DATA_HOME = "local/livetest/directory-data" }
+rdp = { "screen mode id" = "i:1" }
 expect = [
     { see = "A tab U20 shows a grey desktop; the server draws an icon at the pointer.", do = ["Double-click U20 (any user name and password, if asked); move the pointer over it."] },
     { see = "A second tab, U20 (2), opens beside it; both entries have a green dot.", do = ["Double-click U20 (2), the same way."] },
@@ -2133,6 +2135,7 @@ no_connect = true
 before = ["--import={file}", "--import={file}"]
 args = ["--manager"]
 env = { XDG_DATA_HOME = "local/livetest/directory-data" }
+rdp = { "screen mode id" = "i:1" }
 expect = [
     { see = "Two tabs, U23 and U23 (2).", do = ["Double-click U23, then U23 (2) (any user name and password, if asked)."] },
     { see = "It asks: Cancel, Disconnect or Move to Windows. Cancel keeps the manager and both tabs.", do = ["Close the manager with its ✕, then click Cancel."] },
@@ -2182,7 +2185,7 @@ group = "tab-shortcuts"
 requires = ["launcher", "shortcut-inhibit"]
 launcher = true
 no_connect = true
-rdp = { "keyboardhook" = "i:1" }
+rdp = { "screen mode id" = "i:1", "keyboardhook" = "i:1" }
 before = ["--import={file}"]
 args = ["--manager"]
 env = { XDG_DATA_HOME = "local/livetest/directory-data" }
@@ -2431,6 +2434,7 @@ no_connect = true
 before = ["--import={file}"]
 args = ["--manager"]
 env = { XDG_DATA_HOME = "local/livetest/directory-data", RUSTYTSC_DEBUG = "host,frames" }
+rdp = { "screen mode id" = "i:1" }
 expect = [
     { see = "Caps Lock turns on, then off, on the remote too.", do = ["Double-click U27; open Notepad in it.", "Press Caps Lock, type; press it again, type."] },
     { see = "So does Num Lock.", do = ["The same, typing keypad digits."] },

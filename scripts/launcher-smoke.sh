@@ -1486,7 +1486,7 @@ case_U18() {
 # U20: two tabs on the same server, each its own desktop (the Sample's icon at its pointer).
 case_U20() {
     case_dirs U20
-    printf 'full address:s:%s\r\nusername:s:%s\r\n' "$SAMPLE_HOST" "$SAMPLE_USER" > "$W/U20/U20.rdp"
+    printf 'full address:s:%s\r\nusername:s:%s\r\nscreen mode id:i:1\r\n' "$SAMPLE_HOST" "$SAMPLE_USER" > "$W/U20/U20.rdp"
     in_case timeout 20 "$BIN/rustytsc" --import="$W/U20/U20.rdp" --import="$W/U20/U20.rdp" < /dev/null > "$W/U20/import.log" 2>&1
     grep -aq "2 connections added." "$W/U20/import.log" || { fail "U20: the import:"; cat "$W/U20/import.log"; return; }
     start_app --manager
@@ -1586,7 +1586,7 @@ case_R7() {
     source "$ROOT/tests/smoke/input.sh"
     server_debug_on || { fail "R7: the server didn't start again"; return; }
     case_dirs R7
-    printf 'full address:s:%s\r\nusername:s:%s\r\n' "$SAMPLE_HOST" "$SAMPLE_USER" > "$W/R7/R7.rdp"
+    printf 'full address:s:%s\r\nusername:s:%s\r\nscreen mode id:i:1\r\n' "$SAMPLE_HOST" "$SAMPLE_USER" > "$W/R7/R7.rdp"
     in_case timeout 20 "$BIN/rustytsc" --import="$W/R7/R7.rdp" < /dev/null > "$W/R7/import.log" 2>&1
     grep -aq "1 connection added." "$W/R7/import.log" || { fail "R7: the import:"; cat "$W/R7/import.log"; return; }
     start_app --manager

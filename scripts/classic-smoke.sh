@@ -376,7 +376,7 @@ r8_dirs() {
     : > "$LOG"
     local n
     for n in A B; do
-        printf 'full address:s:%s\r\nusername:s:%s\r\n' "$RT_HOST" "$RT_USER" > "$W/R8/R8$n.rdp"
+        printf 'full address:s:%s\r\nusername:s:%s\r\nscreen mode id:i:1\r\n' "$RT_HOST" "$RT_USER" > "$W/R8/R8$n.rdp"
     done
     env XDG_CONFIG_HOME="$W/R8/config" XDG_DATA_HOME="$W/R8/data" timeout 20 "$BIN/rustytsc" --import="$W/R8/R8A.rdp" \
         --import="$W/R8/R8B.rdp" < /dev/null > "$W/R8/import.log" 2>&1
