@@ -110,6 +110,9 @@ VNC servers too, in the same dialog, manager and windows."
 
 if [ "$deb" = 1 ]; then
     arch="$(dpkg --print-architecture)"
+    # This fork's package: newer than the upstream release it is built from, and named after
+    # the distro release whose libraries it needs.
+    deb_version="$version+v9.$(. /etc/os-release && echo "$ID$VERSION_ID")"
     echo "==> Building the .deb ($arch)"
     work="$(mktemp -d)"
     mkdir -p "$work/debian"
@@ -135,7 +138,7 @@ if [ "$deb" = 1 ]; then
     mkdir -p "$pkg/DEBIAN"
     {
         echo "Package: rustytsc"
-        echo "Version: $version"
+        echo "Version: $deb_version"
         echo "Architecture: $arch"
         echo "Maintainer: HLalumiere <https://github.com/HLalumiere>"
         echo "Installed-Size: $(du -sk --exclude=DEBIAN "$pkg" | cut -f1)"
@@ -147,9 +150,9 @@ if [ "$deb" = 1 ]; then
         echo "Description: $summary"
         sed 's/^/ /' <<<"$description"
     } >"$pkg/DEBIAN/control"
-    dpkg-deb --root-owner-group -Zxz --build "$pkg" "$out/rustytsc_${version}_${arch}.deb" >/dev/null
+    dpkg-deb --root-owner-group -Zxz --build "$pkg" "$out/rustytsc_${deb_version}_${arch}.deb" >/dev/null
     rm -rf "$pkg"
-    echo "    $out/rustytsc_${version}_${arch}.deb"
+    echo "    $out/rustytsc_${deb_version}_${arch}.deb"
 fi
 
 if [ "$rpm" = 1 ]; then
