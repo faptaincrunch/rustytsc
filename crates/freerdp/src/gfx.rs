@@ -503,8 +503,31 @@ unsafe extern "C" fn reset_graphics(gfx: *mut sys::RdpgfxClientContext, pdu: *co
         p.ops.push(GfxOp::Reset { width: w, height: h });
         // The surfaces were deleted and the codecs made anew: give back what they held.
         crate::planar::trim();
+        release_gdi_picture((*gfx).custom as *mut sys::rdpGdi);
         OK
     })
+}
+
+/// Give back the memory of GDI's picture of the desktop, which only classic updates draw
+/// on: a server using the pipeline sends none. The buffer stays, and holds memory again
+/// where something does draw.
+unsafe fn release_gdi_picture(gdi: *mut sys::rdpGdi) {
+    #[cfg(target_os = "linux")]
+    {
+        // Whole steps of 64 KB, which any page size divides.
+        const STEP: usize = 1 << 16;
+        let Some(gdi) = gdi.as_ref() else { return };
+        if gdi.primary_buffer.is_null() {
+            return;
+        }
+        let start = gdi.primary_buffer as usize;
+        let end = start + gdi.stride as usize * gdi.height.max(0) as usize;
+        let (from, to) = (start.next_multiple_of(STEP), end / STEP * STEP);
+        if from < to {
+            // Private memory of this process, all inside the buffer: it reads as zeros after.
+            libc::madvise(from as *mut c_void, to - from, libc::MADV_DONTNEED);
+        }
+    }
 }
 
 unsafe extern "C" fn start_frame(gfx: *mut sys::RdpgfxClientContext, pdu: *const sys::RDPGFX_START_FRAME_PDU) -> u32 {
