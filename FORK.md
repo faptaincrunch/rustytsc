@@ -36,6 +36,7 @@ Wanted for how it works, not for speed:
 | Remmina's icon in red and gray | The fork's look |
 | Open the connections directory without the keyring | An option, off by default: no unlock prompt |
 | Connect opens full screen what is set to full screen | It opened in a tab whatever the setting |
+| Progressive's transform with AVX2 | The owner's choice for this package. Only 0 to 3% less processor time, and the program then needs a processor with AVX2 (patch `0004`) |
 
 ## Taking a new RustyTSC release
 
@@ -51,7 +52,7 @@ git cherry-pick vOLD..lean             # vOLD: the release lean is on now
 
 A commit that conflicts: adapt it if that takes minutes. Drop it (`git cherry-pick --skip`) if
 RustyTSC or FreeRDP now does the same, or if a patch needs real work again. Patches go from the
-last to the first: `0003` needs `0002` before it.
+last to the first: `0003` needs `0002` before it, and `0004` needs `0001`.
 
 Raise the number after `+v` in `scripts/package.sh`, then run every check below.
 
@@ -84,6 +85,7 @@ pictures with each build, and compares every pixel. It answers for every patch:
 | `0001` | Processor time of a full-screen update | 18% less | 10% |
 | `0002` | Processor time of a one-tile update, as in typing | 62% less | 25% |
 | `0003` | Memory of the decoder | 22% less | 10% |
+| `0004` | Processor time of a full-screen update | 2% less | not 5% slower: kept by choice, not for its gain |
 
 GDI's picture has no command of its own: check 6 covers it.
 
@@ -119,6 +121,5 @@ These stay in older branches, in case they are wanted again.
 |---|---|---|
 | Full-color H.264 (AVC444v2) combined faster | Windows sends it only with a policy that isn't set | `lean-v8` |
 | Video kept on the graphics card | No difference in a real session: 2 to 4% of the data was H.264 | `gpu-video` |
-| Progressive with AVX2 | 0 to 3% less processor time; compiling all of FreeRDP for AVX2 processors gave no clear gain either | `try-avx2` |
 | Keyboard and mouse over UDP | Slower than TCP on a lossy link | `udp-input` |
 | The before-and-after switch and the video test | Only for measuring | `compare-decode`, `video-test` |
