@@ -30,7 +30,8 @@ limits="0001 cpu-880 10
 0002 cpu-1 25
 0003 memory 10
 0004 cpu-880 -5
-0005 page 25"
+0005 page 25
+0006 cpu-880 10"
 
 rm -rf "$work/src" "$work/build"
 mkdir -p "$work/src"

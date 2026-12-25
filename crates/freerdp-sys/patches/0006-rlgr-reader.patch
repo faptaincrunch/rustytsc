@@ -1,0 +1,354 @@
+--- a/libfreerdp/codec/rfx_rlgr.c
++++ b/libfreerdp/codec/rfx_rlgr.c
+@@ -34,6 +34,7 @@
+ #include <winpr/print.h>
+ #include <winpr/sysinfo.h>
+ #include <winpr/bitstream.h>
++#include <winpr/endian.h>
+ #include <winpr/intrin.h>
+ 
+ #include "rfx_bitstream.h"
+@@ -149,6 +150,95 @@
+ 	return __lzcnt(x);
+ }
+ 
++/* The bits being decoded, the next one on top of `bits`. Past the end of the data come zeros. */
++typedef struct
++{
++	const BYTE* next;
++	const BYTE* end;
++	UINT64 bits;
++	UINT32 count; /* bits in `bits`, at least 32 between calls */
++	size_t left;  /* bits of the data not read yet */
++} RLGR_BITS;
++
++static inline void rlgr_bits_fill(RLGR_BITS* WINPR_RESTRICT b)
++{
++	if (b->end - b->next >= 4)
++	{
++		const UINT64 more = winpr_Data_Get_UINT32_BE(b->next);
++		b->bits |= more << (32 - b->count);
++		b->next += 4;
++		b->count += 32;
++		return;
++	}
++
++	while (b->next < b->end)
++	{
++		b->bits |= (UINT64)*b->next++ << (56 - b->count);
++		b->count += 8;
++	}
++	if (b->count < 32)
++		b->count = 64;
++}
++
++static inline void rlgr_bits_attach(RLGR_BITS* WINPR_RESTRICT b, const BYTE* WINPR_RESTRICT data,
++                                    UINT32 length)
++{
++	b->next = data;
++	b->end = data + length;
++	b->bits = 0;
++	b->count = 0;
++	b->left = 8ull * length;
++	rlgr_bits_fill(b);
++}
++
++/* The next 32 bits, still to be read */
++static inline UINT32 rlgr_bits_peek(const RLGR_BITS* WINPR_RESTRICT b)
++{
++	return (UINT32)(b->bits >> 32);
++}
++
++/* Moves on by n bits, at most 32 and no more than are left */
++static inline void rlgr_bits_skip(RLGR_BITS* WINPR_RESTRICT b, UINT32 n)
++{
++	WINPR_ASSERT(n <= b->left);
++	b->bits <<= n;
++	b->count -= n;
++	b->left -= n;
++	if (b->count < 32)
++		rlgr_bits_fill(b);
++}
++
++/* A Golomb-Rice code: vk ones, a zero, and kr bits more. FALSE where the data ends before. */
++static inline BOOL rlgr_read_code(RLGR_BITS* WINPR_RESTRICT bs, UINT32 kr,
++                                  uint32_t* WINPR_RESTRICT pvk, UINT16* WINPR_RESTRICT pcode)
++{
++	uint32_t vk = 0;
++	uint32_t cnt = lzcnt_s(~rlgr_bits_peek(bs));
++
++	while ((cnt == 32) && (bs->left > 32))
++	{
++		rlgr_bits_skip(bs, 32);
++		vk += 32;
++		cnt = lzcnt_s(~rlgr_bits_peek(bs));
++	}
++	vk += cnt;
++
++	if (bs->left < 1ull + cnt + kr)
++		return FALSE;
++
++	if (cnt + 1 + kr > 32)
++	{
++		rlgr_bits_skip(bs, cnt);
++		cnt = 0;
++	}
++
++	const UINT64 rest = (UINT32)((bs->bits << (cnt + 1)) >> 32);
++	*pvk = vk;
++	*pcode = (UINT16)((rest >> (32 - kr)) | (vk << kr));
++	rlgr_bits_skip(bs, cnt + 1 + kr);
++	return TRUE;
++}
++
+ int rfx_rlgr_decode(RLGR_MODE mode, const BYTE* WINPR_RESTRICT pSrcData, UINT32 SrcSize,
+                     INT16* WINPR_RESTRICT pDstData, UINT32 rDstSize)
+ {
+@@ -168,8 +258,8 @@
+ 	UINT32 val1 = 0;
+ 	UINT32 val2 = 0;
+ 	INT16* pOutput = nullptr;
+-	wBitStream* bs = nullptr;
+-	wBitStream s_bs = WINPR_C_ARRAY_INIT;
++	RLGR_BITS s_bs;
++	RLGR_BITS* bs = &s_bs;
+ 	const SSIZE_T DstSize = rDstSize;
+ 
+ 	if (!InitOnceExecuteOnce(&rfx_rlgr_init_once, rfx_rlgr_init, nullptr, nullptr))
+@@ -192,12 +282,11 @@
+ 
+ 	pOutput = pDstData;
+ 
+-	bs = &s_bs;
++	rlgr_bits_attach(bs, pSrcData, SrcSize);
++	/* runs of zeros are skipped below */
++	ZeroMemory(pDstData, rDstSize * sizeof(INT16));
+ 
+-	BitStream_Attach(bs, pSrcData, SrcSize);
+-	BitStream_Fetch(bs);
+-
+-	while ((BitStream_GetRemainingLength(bs) > 0) && ((pOutput - pDstData) < DstSize))
++	while ((bs->left > 0) && ((pOutput - pDstData) < DstSize))
+ 	{
+ 		if (k)
+ 		{
+@@ -207,22 +296,22 @@
+ 
+ 			/* count number of leading 0s */
+ 
+-			cnt = lzcnt_s(bs->accumulator);
++			cnt = lzcnt_s(rlgr_bits_peek(bs));
+ 
+-			size_t nbits = BitStream_GetRemainingLength(bs);
++			size_t nbits = bs->left;
+ 
+ 			if (cnt > nbits)
+ 				cnt = WINPR_ASSERTING_INT_CAST(uint32_t, nbits);
+ 
+ 			vk = WINPR_ASSERTING_INT_CAST(uint32_t, cnt);
+ 
+-			while ((cnt == 32) && (BitStream_GetRemainingLength(bs) > 0))
++			while ((cnt == 32) && (bs->left > 0))
+ 			{
+-				BitStream_Shift32(bs);
++				rlgr_bits_skip(bs, 32);
+ 
+-				cnt = lzcnt_s(bs->accumulator);
++				cnt = lzcnt_s(rlgr_bits_peek(bs));
+ 
+-				nbits = BitStream_GetRemainingLength(bs);
++				nbits = bs->left;
+ 
+ 				if (cnt > nbits)
+ 					cnt = nbits;
+@@ -231,12 +320,12 @@
+ 				vk += WINPR_ASSERTING_INT_CAST(uint32_t, cnt);
+ 			}
+ 
+-			BitStream_Shift(bs, (vk % 32));
++			rlgr_bits_skip(bs, (vk % 32));
+ 
+-			if (BitStream_GetRemainingLength(bs) < 1)
++			if (bs->left < 1)
+ 				break;
+ 
+-			BitStream_Shift(bs, 1);
++			rlgr_bits_skip(bs, 1);
+ 
+ 			while (vk--)
+ 			{
+@@ -255,70 +344,23 @@
+ 
+ 			/* next k bits contain run length remainder */
+ 
+-			if (BitStream_GetRemainingLength(bs) < k)
++			if (bs->left < k)
+ 				break;
+ 
+-			bs->mask = ((1u << k) - 1);
+-			run += ((bs->accumulator >> (32 - k)) & bs->mask);
+-			BitStream_Shift(bs, k);
++			run += rlgr_bits_peek(bs) >> (32 - k);
++			rlgr_bits_skip(bs, k);
+ 
+ 			/* read sign bit */
+ 
+-			if (BitStream_GetRemainingLength(bs) < 1)
++			if (bs->left < 1)
+ 				break;
+ 
+-			sign = (bs->accumulator & 0x80000000) ? 1 : 0;
+-			BitStream_Shift(bs, 1);
+-
+-			/* count number of leading 1s */
++			sign = (rlgr_bits_peek(bs) & 0x80000000) ? 1 : 0;
++			rlgr_bits_skip(bs, 1);
+ 
+-			cnt = lzcnt_s(~(bs->accumulator));
+-
+-			nbits = BitStream_GetRemainingLength(bs);
+-
+-			if (cnt > nbits)
+-				cnt = nbits;
+-
+-			vk = WINPR_ASSERTING_INT_CAST(uint32_t, cnt);
+-
+-			while ((cnt == 32) && (BitStream_GetRemainingLength(bs) > 0))
+-			{
+-				BitStream_Shift32(bs);
+-
+-				cnt = lzcnt_s(~(bs->accumulator));
+-
+-				nbits = BitStream_GetRemainingLength(bs);
+-
+-				if (cnt > nbits)
+-					cnt = nbits;
+-
+-				WINPR_ASSERT(cnt + vk <= UINT32_MAX);
+-				vk += WINPR_ASSERTING_INT_CAST(uint32_t, cnt);
+-			}
+-
+-			BitStream_Shift(bs, (vk % 32));
+-
+-			if (BitStream_GetRemainingLength(bs) < 1)
+-				break;
+-
+-			BitStream_Shift(bs, 1);
+-
+-			/* next kr bits contain code remainder */
+-
+-			if (BitStream_GetRemainingLength(bs) < kr)
++			if (!rlgr_read_code(bs, kr, &vk, &code))
+ 				break;
+ 
+-			bs->mask = ((1u << kr) - 1);
+-			if (kr > 0)
+-				code = (UINT16)((bs->accumulator >> (32 - kr)) & bs->mask);
+-			else
+-				code = 0;
+-			BitStream_Shift(bs, kr);
+-
+-			/* add (vk << kr) to code */
+-
+-			code |= (vk << kr);
+-
+ 			if (!vk)
+ 			{
+ 				/* update kr, krp params */
+@@ -373,11 +415,7 @@
+ 			if ((offset + size) > rDstSize)
+ 				size = WINPR_ASSERTING_INT_CAST(size_t, DstSize) - offset;
+ 
+-			if (size)
+-			{
+-				ZeroMemory(pOutput, size * sizeof(INT16));
+-				pOutput += size;
+-			}
++			pOutput += size;
+ 
+ 			if ((pOutput - pDstData) < DstSize)
+ 			{
+@@ -389,55 +427,9 @@
+ 		{
+ 			/* Golomb-Rice (GR) Mode */
+ 
+-			/* count number of leading 1s */
+-
+-			cnt = lzcnt_s(~(bs->accumulator));
+-
+-			size_t nbits = BitStream_GetRemainingLength(bs);
+-
+-			if (cnt > nbits)
+-				cnt = nbits;
+-
+-			vk = WINPR_ASSERTING_INT_CAST(uint32_t, cnt);
+-
+-			while ((cnt == 32) && (BitStream_GetRemainingLength(bs) > 0))
+-			{
+-				BitStream_Shift32(bs);
+-
+-				cnt = lzcnt_s(~(bs->accumulator));
+-
+-				nbits = BitStream_GetRemainingLength(bs);
+-
+-				if (cnt > nbits)
+-					cnt = nbits;
+-
+-				WINPR_ASSERT(cnt + vk <= UINT32_MAX);
+-				vk += WINPR_ASSERTING_INT_CAST(uint32_t, cnt);
+-			}
+-
+-			BitStream_Shift(bs, (vk % 32));
+-
+-			if (BitStream_GetRemainingLength(bs) < 1)
++			if (!rlgr_read_code(bs, kr, &vk, &code))
+ 				break;
+ 
+-			BitStream_Shift(bs, 1);
+-
+-			/* next kr bits contain code remainder */
+-
+-			if (BitStream_GetRemainingLength(bs) < kr)
+-				break;
+-
+-			bs->mask = ((1u << kr) - 1);
+-			if (kr > 0)
+-				code = (UINT16)((bs->accumulator >> (32 - kr)) & bs->mask);
+-			else
+-				code = 0;
+-			BitStream_Shift(bs, kr);
+-
+-			/* add (vk << kr) to code */
+-
+-			code |= (vk << kr);
+-
+ 			if (!vk)
+ 			{
+ 				/* update kr, krp params */
+@@ -530,15 +522,14 @@
+ 					nIdx = 32 - lzcnt_s(WINPR_ASSERTING_INT_CAST(uint32_t, mag));
+ 				}
+ 
+-				if (BitStream_GetRemainingLength(bs) < nIdx)
++				if (bs->left < nIdx)
+ 					break;
+ 
+-				bs->mask = ((1u << nIdx) - 1);
+ 				if (nIdx > 0)
+-					val1 = ((bs->accumulator >> (32 - nIdx)) & bs->mask);
++					val1 = rlgr_bits_peek(bs) >> (32 - nIdx);
+ 				else
+ 					val1 = 0;
+-				BitStream_Shift(bs, nIdx);
++				rlgr_bits_skip(bs, nIdx);
+ 
+ 				val2 = code - val1;
+ 
+@@ -620,7 +611,6 @@
+ 	if (offset < rDstSize)
+ 	{
+ 		size = WINPR_ASSERTING_INT_CAST(size_t, DstSize) - offset;
+-		ZeroMemory(pOutput, size * 2);
+ 		pOutput += size;
+ 	}
+ 
