@@ -22,12 +22,15 @@ fi
 
 # Patch, the measure it is there for, and the least it must take off it, in percent.
 # cpu-1 and cpu-880: processor time of an update of 1 and of 880 tiles (64x64 pixels each);
-# 0004 is kept by choice, so it only must not be slower.
+# page: the same for a whole screen of a mostly white page, with as little data a tile as in a
+# real session (about 110 bytes);
 # memory: what the decoder holds after small updates at 2560x1440.
+# 0004 is kept by choice, so it only must not be slower.
 limits="0001 cpu-880 10
 0002 cpu-1 25
 0003 memory 10
-0004 cpu-880 -5"
+0004 cpu-880 -5
+0005 page 25"
 
 rm -rf "$work/src" "$work/build"
 mkdir -p "$work/src"
@@ -81,15 +84,16 @@ value() {
     case $2 in
         cpu-*) awk -v n="${2#cpu-}" '$1 == "update" && $2 == n { print $3 }' "$work/$1.result" ;;
         time-*) awk -v n="${2#time-}" '$1 == "update" && $2 == n { print $4 }' "$work/$1.result" ;;
+        page) awk '$1 == "page" { print $2 }' "$work/$1.result" ;;
         memory) awk '$1 == "memory" { print $2 }' "$work/$1.result" ;;
     esac | sort -n | head -1
 }
 
 echo
-printf '%-38s %10s %10s %10s %10s %10s %9s\n' "patches up to" "1 tile" "8 tiles" "160 tiles" "880 tiles" "880, time" memory
+printf '%-38s %10s %10s %10s %10s %10s %10s %9s\n' "patches up to" "1 tile" "8 tiles" "160 tiles" "880 tiles" "880, time" "white page" memory
 for b in "${builds[@]}"; do
-    printf '%-38s %7s us %7s us %7s us %7s us %7s us %6s MB\n' "$b" "$(value "$b" cpu-1)" "$(value "$b" cpu-8)" \
-        "$(value "$b" cpu-160)" "$(value "$b" cpu-880)" "$(value "$b" time-880)" "$(( $(value "$b" memory) / 1024 ))"
+    printf '%-38s %7s us %7s us %7s us %7s us %7s us %7s us %6s MB\n' "$b" "$(value "$b" cpu-1)" "$(value "$b" cpu-8)" \
+        "$(value "$b" cpu-160)" "$(value "$b" cpu-880)" "$(value "$b" time-880)" "$(value "$b" page)" "$(( $(value "$b" memory) / 1024 ))"
 done
 echo "(processor time of an update, but for \"time\": its median time)"
 echo
