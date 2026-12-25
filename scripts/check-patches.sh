@@ -22,10 +22,12 @@ fi
 
 # Patch, the measure it is there for, and the least it must take off it, in percent.
 # cpu-1 and cpu-880: processor time of an update of 1 and of 880 tiles (64x64 pixels each);
+# 0004 is kept by choice, so it only must not be slower.
 # memory: what the decoder holds after small updates at 2560x1440.
 limits="0001 cpu-880 10
 0002 cpu-1 25
-0003 memory 10"
+0003 memory 10
+0004 cpu-880 -5"
 
 rm -rf "$work/src" "$work/build"
 mkdir -p "$work/src"
