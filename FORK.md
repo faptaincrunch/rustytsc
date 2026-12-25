@@ -29,6 +29,16 @@ test machine.
 The first two together, in a real session (Windows 11, 2560x1440, video playing, 16 threads):
 81% of a core before, 33% after, at 28 updates a second.
 
+All of +v11 against RustyTSC 1.5.1 as released, on the Ryzen AI Max+ 388 against Windows 11 at
+2560x1440 (2026-12-25; two runs of a minute each, the same content). What it saves depends on
+what Windows sends as Progressive: pictures, not plain text or H.264.
+
+| On screen | Processor, share of a core: 1.5.1 | +v11 | Memory: 1.5.1 | +v11 |
+|---|---|---|---|---|
+| Page with many pictures, scrolling | 19.6% | 9.0% | 196 MB | 170 MB |
+| Video, sent as H.264 | 12.6% | 11.1% | 215 MB | 190 MB |
+| Plain text, scrolling and typing | 3.8% | 4.0% | 106 MB | 84 MB |
+
 Wanted for how it works, not for speed:
 
 | Commit | Why |
