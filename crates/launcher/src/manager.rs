@@ -1090,7 +1090,8 @@ impl Manager {
     }
 
     /// Connect the selected connection: in a tab, or in a window of its own. Already
-    /// shown: its tab or window comes forward, or its tab becomes a window.
+    /// shown: its tab or window comes forward, or its tab becomes a window. One set to
+    /// full screen starts there, not in a tab.
     fn connect_selected(self: &Rc<Self>, in_tab: bool) {
         let Some(id) = self.selected() else { return };
         let Some(l) = self.launcher() else { return };
@@ -1110,12 +1111,12 @@ impl Manager {
         if l.present_window_of(id) {
             return;
         }
-        if !in_tab {
+        if !in_tab || l.is_full_screen(id) {
             l.connect_node(id, &[]);
             self.toast("Connecting…");
             return;
         }
-        // Windowed in the tab, whatever the connection's screen settings.
+        // Windowed in the tab, on one monitor.
         let Some(session) = l.connect_node_hosted(id, &["--host-tab".to_string()], true) else { return };
         l.host_view(session, &name, Some(id), crate::app::Place::Tab);
     }
