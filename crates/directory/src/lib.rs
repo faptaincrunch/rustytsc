@@ -5,6 +5,7 @@
 pub mod crypto;
 pub mod format;
 pub mod import;
+pub mod keyfile;
 pub mod keyring;
 pub mod resolve;
 pub mod store;

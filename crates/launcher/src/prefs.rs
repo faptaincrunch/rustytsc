@@ -37,6 +37,9 @@ pub struct Prefs {
     pub lock_minutes: u32,
     /// Minimizing the manager or a dialog hides it in the notification area.
     pub tray: bool,
+    /// Keep the directory's key in a private file, so that opening it doesn't ask the
+    /// desktop keyring ([`directory::keyfile`]).
+    pub key_file: bool,
 }
 
 /// The idle times offered, in minutes (0: never).
@@ -60,6 +63,9 @@ impl Prefs {
         if let Some(b) = t.get("minimize_to_tray").and_then(|v| v.as_bool()) {
             p.tray = b;
         }
+        if let Some(b) = t.get("open_without_keyring").and_then(|v| v.as_bool()) {
+            p.key_file = b;
+        }
         p
     }
 
@@ -73,8 +79,8 @@ impl Prefs {
             FilesOpen::Tab => "tab",
         };
         format!(
-            "# rustytsc's own settings (☰ › Preferences…).\n# What plain `rustytsc` opens: \"dialog\" or \"manager\".\nstart = \"{start}\"\n# Where connections from a file, /v: or --connect show: \"window\" or \"tab\".\nfiles_open = \"{files}\"\n# Lock the connections directory after this many idle minutes (0: never; only with a password).\nauto_lock_minutes = {}\n# Minimizing the manager or a connection dialog hides it in the notification area.\nminimize_to_tray = {}\n",
-            self.lock_minutes, self.tray
+            "# rustytsc's own settings (☰ › Preferences…).\n# What plain `rustytsc` opens: \"dialog\" or \"manager\".\nstart = \"{start}\"\n# Where connections from a file, /v: or --connect show: \"window\" or \"tab\".\nfiles_open = \"{files}\"\n# Lock the connections directory after this many idle minutes (0: never; only with a password).\nauto_lock_minutes = {}\n# Minimizing the manager or a connection dialog hides it in the notification area.\nminimize_to_tray = {}\n# Keep the directory's key in a file only you can read, so the desktop keyring isn't asked.\nopen_without_keyring = {}\n",
+            self.lock_minutes, self.tray, self.key_file
         )
     }
 
@@ -196,6 +202,9 @@ pub fn show(l: &Rc<Launcher>, parent: &impl IsA<gtk::Widget>) {
     password.add_suffix(&remove);
     password.add_suffix(&set);
     tip(&password, "Set: rustytsc asks for it when the desktop keyring can't open the directory, and after a lock.\nThe keyring keeps opening it at login, unless the directory was locked.");
+    let key_file = adw::SwitchRow::builder().title("Open without the keyring").subtitle("No unlock prompt, but less protection for saved passwords").active(p.key_file).build();
+    tip(&key_file, "On: the directory's key is also kept in a file only your account can read, so opening the directory doesn't ask the desktop keyring. It may ask once more, to get the key. Anyone who can read your files can then read the passwords saved in the directory.\nOff: the desktop keyring opens the directory, and the file is deleted.");
+    directory.add(&key_file);
     directory.add(&lock);
     directory.add(&password);
     page.add(&directory);
@@ -254,6 +263,15 @@ pub fn show(l: &Rc<Launcher>, parent: &impl IsA<gtk::Widget>) {
     {
         let save = save.clone();
         tray.connect_active_notify(move |r| save(&|p| p.tray = r.is_active()));
+    }
+    {
+        let save = save.clone();
+        key_file.connect_active_notify(move |r| {
+            save(&|p| p.key_file = r.is_active());
+            if let Err(e) = directory::keyfile::set(r.is_active()) {
+                eprintln!("preferences: couldn't delete the directory's key file: {e}");
+            }
+        });
     }
     lock.connect_selected_notify(move |r| save(&|p| p.lock_minutes = choices.get(r.selected() as usize).copied().unwrap_or(0)));
     {
@@ -400,7 +418,7 @@ mod tests {
 
     #[test]
     fn app_toml_reads_back_and_forgives() {
-        let p = Prefs { start: Start::Manager, files_open: FilesOpen::Tab, lock_minutes: 15, tray: true };
+        let p = Prefs { start: Start::Manager, files_open: FilesOpen::Tab, lock_minutes: 15, tray: true, key_file: true };
         assert_eq!(Prefs::parse(&p.to_toml()), p);
         assert_eq!(Prefs::parse(""), Prefs::default());
         assert_eq!(Prefs::parse("not = [toml"), Prefs::default());
@@ -409,7 +427,7 @@ mod tests {
         assert_eq!(odd, Prefs::default());
         assert_eq!(Prefs::parse("auto_lock_minutes = 100000").lock_minutes, 24 * 60);
         assert!(!Prefs::parse("minimize_to_tray = \"yes\"").tray);
-        assert_eq!(Prefs::default(), Prefs { start: Start::Dialog, files_open: FilesOpen::Window, lock_minutes: 0, tray: false });
+        assert_eq!(Prefs::default(), Prefs { start: Start::Dialog, files_open: FilesOpen::Window, lock_minutes: 0, tray: false, key_file: false });
     }
 
     #[test]
