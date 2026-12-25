@@ -15,6 +15,8 @@ path = "src/main.rs"
 [features]
 # Link against the system FreeRDP 3 (pkg-config) instead of building vendor/FreeRDP.
 system = ["freerdp/system"]
+# Build rustytsc-video-test instead of the session (scripts/video-test.sh).
+video-test = ["freerdp/video-test"]
 
 [dependencies]
 # What every protocol shares with the session; no protocol in it.

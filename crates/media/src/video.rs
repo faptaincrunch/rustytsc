@@ -27,9 +27,9 @@ static REFUSED: AtomicBool = AtomicBool::new(false);
 static STAYED: AtomicBool = AtomicBool::new(false);
 static SAID: AtomicBool = AtomicBool::new(false);
 
-/// Have pictures put together on the GPU. For decoders made afterwards.
-pub fn enable() {
-    ENABLED.store(true, Ordering::Release);
+/// Have pictures put together on the GPU, or not. For decoders made afterwards.
+pub fn enable(on: bool) {
+    ENABLED.store(on, Ordering::Release);
 }
 
 pub fn enabled() -> bool {

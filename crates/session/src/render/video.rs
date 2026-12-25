@@ -360,28 +360,12 @@ unsafe fn planes(gl: &glow::Context, import: Option<&Import>, picture: &VideoPic
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::render::{egl, Gpu};
+    use crate::render::Gpu;
     use freerdp::sys;
     use remote::{Dmabuf, GfxFrame, GfxOp, Nv12, VideoSource};
     use std::borrow::Cow;
     use std::sync::atomic::{AtomicU32, Ordering};
     use std::sync::Arc;
-
-    /// A GPU (or Mesa's software one) without a window; `None` where there is no EGL.
-    fn gpu() -> Option<Gpu> {
-        let egl = std::rc::Rc::new(unsafe { crate::render::Egl::load_required() }.ok()?);
-        type PlatformDisplay = unsafe extern "system" fn(u32, *mut c_void, *const i32) -> *mut c_void;
-        let display = unsafe {
-            let f = std::mem::transmute::<extern "system" fn(), PlatformDisplay>(egl.get_proc_address("eglGetPlatformDisplayEXT")?);
-            // EGL_PLATFORM_SURFACELESS_MESA
-            egl::Display::from_ptr(f(0x31DD, std::ptr::null_mut(), std::ptr::null()))
-        };
-        egl.initialize(display).ok()?;
-        let config = egl.choose_first_config(display, &[egl::SURFACE_TYPE, egl::PBUFFER_BIT, egl::RENDERABLE_TYPE, egl::OPENGL_ES3_BIT, egl::NONE]).ok()??;
-        egl.bind_api(egl::OPENGL_ES_API).ok()?;
-        let context = egl.create_context(display, config, None, &[egl::CONTEXT_CLIENT_VERSION, 3, egl::NONE]).ok()?;
-        Some(Gpu::with_context(egl, display, config, context).expect("GL"))
-    }
 
     #[derive(Debug)]
     struct Fake {
@@ -412,13 +396,7 @@ mod tests {
     }
 
     fn pixels(g: &mut Gpu, id: u16, (w, h): (u32, u32)) -> Vec<u8> {
-        let mut out = vec![0; w as usize * h as usize * 4];
-        unsafe {
-            let c = g.compositor.as_ref().unwrap();
-            c.bind_read(&g.gl, c.texture_of(id));
-            g.gl.read_pixels(0, 0, w as i32, h as i32, glow::RGBA, glow::UNSIGNED_BYTE, glow::PixelPackData::Slice(Some(&mut out)));
-        }
-        out
+        g.surface_pixels(id, (w, h))
     }
 
     /// Pictures of every kind in rectangles of every kind, one over the other, against
@@ -426,7 +404,7 @@ mod tests {
     #[test]
     fn the_same_pixels_as_freerdps_combine() {
         use sys::avc444_frame_type as T;
-        let Some(mut g) = gpu() else {
+        let Ok(mut g) = Gpu::offscreen() else {
             eprintln!("no EGL here: not tested");
             return;
         };

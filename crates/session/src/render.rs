@@ -403,6 +403,52 @@ impl Gpu {
         Ok(gpu)
     }
 
+    /// A GPU (or Mesa's software one) without a window: for tests.
+    #[cfg(any(test, feature = "video-test"))]
+    pub fn offscreen() -> Result<Self, String> {
+        type PlatformDisplay = unsafe extern "system" fn(u32, *mut c_void, *const i32) -> *mut c_void;
+        let egl = Rc::new(unsafe { Egl::load_required() }.map_err(|e| format!("libEGL: {e}"))?);
+        let of = |e: egl::Error| e.to_string();
+        // SAFETY: the extension's entry point, with the signature it defines.
+        let display = unsafe {
+            let f = egl.get_proc_address("eglGetPlatformDisplayEXT").ok_or("no eglGetPlatformDisplayEXT")?;
+            // EGL_PLATFORM_SURFACELESS_MESA
+            egl::Display::from_ptr(std::mem::transmute::<extern "system" fn(), PlatformDisplay>(f)(0x31DD, std::ptr::null_mut(), std::ptr::null()))
+        };
+        egl.initialize(display).map_err(of)?;
+        let exts = egl.query_string(Some(display), egl::EXTENSIONS).map(|s| s.to_string_lossy().into_owned()).map_err(of)?;
+        let config = egl.choose_first_config(display, &[egl::SURFACE_TYPE, egl::PBUFFER_BIT, egl::RENDERABLE_TYPE, egl::OPENGL_ES3_BIT, egl::NONE]).map_err(of)?.ok_or("no GLES 3 EGL config")?;
+        egl.bind_api(egl::OPENGL_ES_API).map_err(of)?;
+        let context = egl.create_context(display, config, None, &[egl::CONTEXT_CLIENT_VERSION, 3, egl::NONE]).map_err(of)?;
+        let mut gpu = Self::with_context(egl.clone(), display, config, context)?;
+        gpu.import = video::Import::new(&egl, display, &exts, &gpu.gl);
+        Ok(gpu)
+    }
+
+    /// Surface `id`'s pixels, `size` of them, as its texture holds them.
+    #[cfg(any(test, feature = "video-test"))]
+    pub fn surface_pixels(&mut self, id: u16, size: (u32, u32)) -> Vec<u8> {
+        let mut out = vec![0; size.0 as usize * size.1 as usize * 4];
+        unsafe {
+            let c = self.compositor.as_ref().expect("a frame was drawn");
+            c.bind_read(&self.gl, c.texture_of(id));
+            self.gl.read_pixels(0, 0, size.0 as i32, size.1 as i32, glow::RGBA, glow::UNSIGNED_BYTE, glow::PixelPackData::Slice(Some(&mut out)));
+        }
+        out
+    }
+
+    /// Whether the driver can share decoded pictures with the renderer.
+    #[cfg(feature = "video-test")]
+    pub fn can_import(&self) -> bool {
+        self.import.is_some()
+    }
+
+    /// Wait until the GPU has drawn all it was asked to.
+    #[cfg(feature = "video-test")]
+    pub fn finish(&self) {
+        unsafe { self.gl.finish() };
+    }
+
     /// [`Gpu::new`] once its context exists: make it current, then set up GL.
     fn with_context(egl: Rc<Egl>, display: egl::Display, config: egl::Config, context: egl::Context) -> Result<Self, String> {
         egl.make_current(display, NO_SURFACE, NO_SURFACE, Some(context))

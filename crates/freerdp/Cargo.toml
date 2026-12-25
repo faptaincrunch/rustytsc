@@ -11,6 +11,8 @@ publish = false
 [features]
 # Link against the system FreeRDP 3 (pkg-config) instead of building vendor/FreeRDP.
 system = ["freerdp-sys/system"]
+# `VideoTest`: H.264 through the graphics pipeline without a connection.
+video-test = []
 
 [dependencies]
 freerdp-sys = { path = "../freerdp-sys" }

@@ -334,7 +334,7 @@ impl Compositor {
         gl.delete_framebuffer(self.draw);
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "video-test"))]
     pub(super) fn texture_of(&self, id: u16) -> glow::Texture {
         self.surfaces[&id].tex
     }

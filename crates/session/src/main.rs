@@ -29,6 +29,8 @@ macro_rules! rail_log {
 }
 
 pub(crate) mod app;
+#[cfg(feature = "video-test")]
+mod videotest;
 mod bridge;
 mod cli;
 mod clipformat;
@@ -92,7 +94,23 @@ fn line_buffered_stdout() {
 }
 
 /// Parse the command line, then [`run`] the session; prints usage on bad arguments.
+#[cfg(feature = "video-test")]
 fn main() -> ExitCode {
+    videotest::main()
+}
+
+#[cfg(feature = "video-test")]
+#[allow(dead_code)]
+fn session_main() -> ExitCode {
+    session()
+}
+
+#[cfg(not(feature = "video-test"))]
+fn main() -> ExitCode {
+    session()
+}
+
+fn session() -> ExitCode {
     // Parsing opens nothing, so the runner's pipes are still the only descriptors we
     // didn't open ourselves when they are claimed, first thing, on this only thread.
     let parsed = cli::parse(std::env::args_os().skip(1));
@@ -482,7 +500,7 @@ fn run(mut opts: cli::Options, file: Option<Result<RdpFile, String>>) -> Result<
         if guided {
             eprintln!("H.264: --gpu-video is off, as sharper colours are on");
         } else {
-            media::video::enable();
+            media::video::enable(true);
             eprintln!("H.264: pictures are put together on the GPU (--gpu-video)");
         }
     }

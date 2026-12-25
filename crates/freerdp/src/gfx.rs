@@ -1296,6 +1296,59 @@ unsafe fn avc(s: &mut Surface, cmd: &sys::RDPGFX_SURFACE_COMMAND) -> Result<Vec<
     Ok(updated)
 }
 
+/// A surface that takes H.264 as a server's commands bring it, for rustytsc-video-test.
+#[cfg(feature = "video-test")]
+pub struct VideoTest(Surface);
+
+#[cfg(feature = "video-test")]
+impl VideoTest {
+    pub fn new(id: u16, width: u32, height: u32, backend: media::Backend) -> Result<Self, String> {
+        let h264 = Some(media::H264Decoder::open_for(backend, width, height)?);
+        Ok(Self(Surface { id, width, height, mapped: (width, height), shown: 0, staging: Vec::new(), stride: 0, h264, yuv: Vec::new(), progressive: false, alpha: false }))
+    }
+
+    /// Where it decodes now: software, if the hardware failed.
+    pub fn backend(&self) -> Option<media::Backend> {
+        self.0.h264.as_ref().map(media::H264Decoder::backend)
+    }
+
+    /// The steps for one update of the whole surface: an AVC420 picture, or the two of an
+    /// AVC444v2 one.
+    pub fn update(&mut self, main: &mut [u8], chroma: Option<&mut [u8]>) -> Result<Vec<GfxOp>, String> {
+        let s = &mut self.0;
+        let mut whole = sys::RECTANGLE_16 { left: 0, top: 0, right: s.width as u16, bottom: s.height as u16 };
+        // SAFETY: all zero is what these C structs start from, and the pointers put in them
+        // outlive the call that reads them.
+        unsafe {
+            let mut one: sys::RDPGFX_AVC420_BITMAP_STREAM = std::mem::zeroed();
+            (one.data, one.length) = (main.as_mut_ptr(), main.len() as u32);
+            (one.meta.regionRects, one.meta.numRegionRects) = (&mut whole, 1);
+            let mut both: sys::RDPGFX_AVC444_BITMAP_STREAM = std::mem::zeroed();
+            let mut cmd: sys::RDPGFX_SURFACE_COMMAND = std::mem::zeroed();
+            let filter = chroma.is_some();
+            if let Some(c) = chroma {
+                both.bitstream = [one, one];
+                (both.bitstream[1].data, both.bitstream[1].length) = (c.as_mut_ptr(), c.len() as u32);
+                cmd.codecId = sys::RDPGFX_CODECID::RDPGFX_CODECID_AVC444v2;
+                cmd.extra = (&mut both as *mut sys::RDPGFX_AVC444_BITMAP_STREAM).cast();
+            } else {
+                cmd.codecId = sys::RDPGFX_CODECID::RDPGFX_CODECID_AVC420;
+                cmd.extra = (&mut one as *mut sys::RDPGFX_AVC420_BITMAP_STREAM).cast();
+            }
+            let mut ops = Vec::new();
+            let failed = |e| format!("H.264 update: error {e}");
+            // As `surface_command` does.
+            if media::video::enabled() {
+                video(s, &cmd, filter, &mut ops).map_err(failed)?;
+            } else {
+                let rects = disjoint(avc(s, &cmd).map_err(failed)?, s.width, s.height);
+                ops.extend(rects.into_iter().filter_map(|r| s.upload_yuv(r, filter)));
+            }
+            Ok(ops)
+        }
+    }
+}
+
 /// Stride and rows of each YUV 4:4:4 plane for a `w`×`h` surface, with room for the
 /// combine's writes just past a rectangle's edge.
 fn yuv_layout(w: u32, h: u32) -> (usize, usize) {
