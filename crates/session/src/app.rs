@@ -60,6 +60,7 @@ use crate::keymap;
 use crate::render::{Gpu, Target};
 
 mod clip;
+mod compare;
 mod bar;
 mod frame;
 mod host;
@@ -383,6 +384,8 @@ pub struct App {
     hidden_ack: Option<Instant>,
     /// The server was told the picture isn't on screen (Suppress Output).
     output_hidden: bool,
+    /// `--debug=compare`: the two ways of decoding, taking turns.
+    compare: Option<compare::Compare>,
     /// Checks again once a window or tab could have stopped drawing ([`HIDDEN_AFTER`]).
     shown_timer: Option<smithay_client_toolkit::reexports::calloop::RegistrationToken>,
     /// Shown in a tab of the rustytsc app (`--host-fd`) instead of a window of our own.
@@ -517,6 +520,7 @@ impl App {
             ack_timer: None,
             hidden_ack: None,
             output_hidden: false,
+            compare: None,
             shown_timer: None,
             test: testpanel::TestPanel::default(),
             unencrypted: false,
@@ -604,6 +608,7 @@ impl App {
                     eprintln!("signed in to the remote computer");
                 }
                 self.start_perf_log();
+                self.start_compare();
                 self.shared.desktop().reset(w, h);
                 // RemoteApp shows the remote windows instead, as they come; their frames
                 // are logged all session (windows come and go, change size). A desktop's
@@ -842,6 +847,9 @@ impl App {
         let hidden = self.not_shown(now);
         if hidden != self.output_hidden {
             self.output_hidden = hidden;
+            if hidden {
+                self.compare_hidden();
+            }
             if crate::flags::debug("frames") {
                 eprintln!("frames: {}", if hidden { "not on screen: display updates suppressed" } else { "on screen: display updates allowed" });
             }

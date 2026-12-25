@@ -21,7 +21,7 @@ use std::path::PathBuf;
 use rdpfile::trust::Redirection;
 
 /// `--debug` topics.
-pub const DEBUG_TOPICS: [&str; 9] = ["clip", "audio", "stats", "window", "frames", "rail", "host", "cursor", "vnc"];
+pub const DEBUG_TOPICS: [&str; 11] = ["compare", "original-decode", "clip", "audio", "stats", "window", "frames", "rail", "host", "cursor", "vnc"];
 
 /// FreeRDP's log levels, for `--log-level`.
 const LOG_LEVELS: [&str; 7] = ["trace", "debug", "info", "warn", "error", "fatal", "off"];

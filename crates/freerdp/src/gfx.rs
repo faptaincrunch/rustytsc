@@ -1112,6 +1112,7 @@ unsafe fn progressive(s: &mut Surface, prog: *mut sys::PROGRESSIVE_CONTEXT, cmd:
     let stride = s.stride;
     let mut region: sys::REGION16 = std::mem::zeroed();
     sys::region16_init(&mut region);
+    let started = std::time::Instant::now();
     let rc = sys::progressive_decompress(
         prog,
         cmd.data,
@@ -1125,6 +1126,7 @@ unsafe fn progressive(s: &mut Surface, prog: *mut sys::PROGRESSIVE_CONTEXT, cmd:
         s.id,
         frame_id,
     );
+    crate::compare::decoded(started.elapsed());
     let rects = region_rects(&region, s.width, s.height);
     sys::region16_uninit(&mut region);
     if rc < 0 { Err(ERROR_INTERNAL_ERROR) } else { Ok(rects) }

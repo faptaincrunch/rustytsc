@@ -260,6 +260,7 @@ unsafe extern "C" fn surface_command(gfx: *mut sys::RdpgfxClientContext, cmd: *c
             c.gfx_commands.fetch_add(1, Relaxed);
             c.gfx_bytes.fetch_add(u64::from((*cmd).length), Relaxed);
             c.last_codec.store((*cmd).codecId, Relaxed);
+            crate::compare::command(&*cmd);
         }
         *c.gdi_surface_command.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
     });

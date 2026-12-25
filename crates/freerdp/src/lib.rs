@@ -32,6 +32,7 @@ mod certstore;
 mod chroma;
 pub mod devices;
 mod clipboard;
+pub mod compare;
 mod clipcopy;
 mod clipfiles;
 mod display;

@@ -1,0 +1,71 @@
+--- a/libfreerdp/codec/progressive.c
++++ b/libfreerdp/codec/progressive.c
+@@ -612,6 +612,8 @@
+  * LL3      4015        9x9         81
+  */
+ 
++static INT32 progressive_plain = 0;
++
+ static int16_t clampi16(int val)
+ {
+ 	if (val < INT16_MIN)
+@@ -862,7 +864,10 @@
+ 	else
+ 	{
+ 		WINPR_ASSERT(progressive->rfx_context->dwt_2d_extrapolate_decode);
+-		progressive->rfx_context->dwt_2d_extrapolate_decode(buffer, temp);
++		if (__atomic_load_n(&progressive_plain, __ATOMIC_RELAXED) != 0)
++			rfx_dwt_2d_extrapolate_decode(buffer, temp);
++		else
++			progressive->rfx_context->dwt_2d_extrapolate_decode(buffer, temp);
+ 	}
+ 	return 1;
+ }
+@@ -1739,6 +1744,17 @@
+ 	}
+ }
+ 
++/* For comparing in one session: 1 decodes as FreeRDP does, without this copy's two changes.
++ * Returns how many tiles were decoded so far. */
++static UINT32 progressive_tiles = 0;
++FREERDP_API UINT32 rustytsc_progressive_compare(INT32 plain);
++UINT32 rustytsc_progressive_compare(INT32 plain)
++{
++	if (plain >= 0)
++		__atomic_store_n(&progressive_plain, plain, __ATOMIC_RELAXED);
++	return __atomic_load_n(&progressive_tiles, __ATOMIC_RELAXED);
++}
++
+ /* A thread more for each so many tiles, up to PROGRESSIVE_MAX_WORKERS with the calling one: each
+  * work item submitted wakes every thread of the pool, which costs more than a tile or two. */
+ #define PROGRESSIVE_TILES_PER_WORKER 16
+@@ -1868,6 +1884,29 @@
+ 		param->tile = region->tiles[idx];
+ 	}
+ 
++	(void)__atomic_fetch_add(&progressive_tiles, region->numTiles, __ATOMIC_RELAXED);
++	if (progressive->rfx_context->priv->UseThreads &&
++	    (__atomic_load_n(&progressive_plain, __ATOMIC_RELAXED) != 0))
++	{
++		for (UINT32 idx = 0; idx < region->numTiles; idx++)
++		{
++			progressive->work_objects[idx] = CreateThreadpoolWork(
++			    progressive_process_tiles_tile_work_callback, &progressive->params[idx], nullptr);
++			if (!progressive->work_objects[idx])
++			{
++				status = -1;
++				break;
++			}
++			SubmitThreadpoolWork(progressive->work_objects[idx]);
++			close_cnt = WINPR_ASSERTING_INT_CAST(UINT16, idx + 1);
++		}
++		for (UINT32 idx = 0; idx < close_cnt; idx++)
++		{
++			WaitForThreadpoolWorkCallbacks(progressive->work_objects[idx], FALSE);
++			CloseThreadpoolWork(progressive->work_objects[idx]);
++		}
++	}
++	else
+ 	{
+ 		PROGRESSIVE_TILE_BATCH batch = { progressive->params, region->numTiles, 0 };
+ 		UINT32 helpers = 0;
