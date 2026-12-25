@@ -70,6 +70,7 @@ doc="$stage/usr/share/doc/rustytsc"
 install -Dm644 README.md "$doc/README.md"
 install -Dm644 LICENSE-MIT "$doc/LICENSE-MIT"
 install -Dm644 LICENSE-APACHE "$doc/LICENSE-APACHE"
+install -Dm644 data/icons/LICENSE.md "$doc/ICON-LICENSE.md"
 if [ -f dist/THIRD-PARTY-NOTICES.md ]; then
     install -Dm644 dist/THIRD-PARTY-NOTICES.md "$doc/THIRD-PARTY-NOTICES.md"
 else
@@ -111,7 +112,7 @@ VNC servers too, in the same dialog, manager and windows."
 if [ "$deb" = 1 ]; then
     arch="$(dpkg --print-architecture)"
     # This fork's package: newer than the upstream release it is built from.
-    deb_version="$version+udpinput2"
+    deb_version="$version+udpinput3"
     echo "==> Building the .deb ($arch)"
     work="$(mktemp -d)"
     mkdir -p "$work/debian"

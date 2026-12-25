@@ -5,7 +5,7 @@
 //!
 //! It writes `<dir>/io.github.hlalumiere.rustytsc.svg` and
 //! `<dir>/hicolor/<N>x<N>/apps/io.github.hlalumiere.rustytsc.png`. The icon: a monitor
-//! whose screen shows a window, with a gray badge of two opposite arrows (a
+//! whose screen shows a window, with an orange badge of two opposite arrows (a
 //! connection to another computer).
 
 use std::fmt::Write as _;
@@ -32,21 +32,21 @@ enum Shape {
 }
 
 fn shapes() -> Vec<Shape> {
-    let frame = (0x3f, 0x3f, 0x3f, 0xff);
+    let frame = (0x26, 0x30, 0x3c, 0xff);
     let white = (0xff, 0xff, 0xff, 0xff);
-    let gray = (0x6b, 0x6b, 0x6b, 0xff);
+    let orange = (0xe8, 0x59, 0x0c, 0xff);
     vec![
         // The stand, then the monitor over it.
         Shape::Rect { x: 108.0, y: 186.0, w: 40.0, h: 30.0, r: 0.0, fill: Fill::Solid(frame) },
         Shape::Rect { x: 70.0, y: 210.0, w: 116.0, h: 16.0, r: 8.0, fill: Fill::Solid(frame) },
         Shape::Rect { x: 12.0, y: 30.0, w: 232.0, h: 162.0, r: 20.0, fill: Fill::Solid(frame) },
-        Shape::Rect { x: 26.0, y: 44.0, w: 204.0, h: 134.0, r: 9.0, fill: Fill::Vertical((0xe5, 0x2b, 0x2b, 0xff), (0xb9, 0x12, 0x12, 0xff)) },
+        Shape::Rect { x: 26.0, y: 44.0, w: 204.0, h: 134.0, r: 9.0, fill: Fill::Vertical((0x4f, 0x9c, 0xf9, 0xff), (0x1d, 0x4e, 0xd8, 0xff)) },
         // A window on the remote screen: title bar, then its body.
-        Shape::Rect { x: 46.0, y: 64.0, w: 116.0, h: 80.0, r: 6.0, fill: Fill::Solid(white) },
-        Shape::Rect { x: 46.0, y: 64.0, w: 116.0, h: 18.0, r: 6.0, fill: Fill::Solid((0xc4, 0xc4, 0xc4, 0xff)) },
-        Shape::Rect { x: 46.0, y: 76.0, w: 116.0, h: 6.0, r: 0.0, fill: Fill::Solid((0xc4, 0xc4, 0xc4, 0xff)) },
+        Shape::Rect { x: 46.0, y: 64.0, w: 116.0, h: 80.0, r: 6.0, fill: Fill::Solid((0xf1, 0xf5, 0xff, 0xff)) },
+        Shape::Rect { x: 46.0, y: 64.0, w: 116.0, h: 18.0, r: 6.0, fill: Fill::Solid((0xbf, 0xd5, 0xfb, 0xff)) },
+        Shape::Rect { x: 46.0, y: 76.0, w: 116.0, h: 6.0, r: 0.0, fill: Fill::Solid((0xbf, 0xd5, 0xfb, 0xff)) },
         // The connection badge.
-        Shape::Circle { cx: 194.0, cy: 174.0, r: 50.0, fill: Fill::Solid(gray), ring: Some((8.0, white)) },
+        Shape::Circle { cx: 194.0, cy: 174.0, r: 50.0, fill: Fill::Solid(orange), ring: Some((8.0, white)) },
         Shape::Lines { points: vec![(168.0, 160.0), (218.0, 160.0)], width: 10.0, color: white },
         Shape::Lines { points: vec![(204.0, 146.0), (218.0, 160.0), (204.0, 174.0)], width: 10.0, color: white },
         Shape::Lines { points: vec![(220.0, 190.0), (170.0, 190.0)], width: 10.0, color: white },
