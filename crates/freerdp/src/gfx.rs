@@ -1211,6 +1211,25 @@ unsafe fn avc(s: &mut Surface, cmd: &sys::RDPGFX_SURFACE_COMMAND) -> Result<Vec<
                     continue;
                 }
             }
+            #[cfg(target_arch = "x86_64")]
+            if ty == T::AVC444_CHROMAv2 {
+                let c = crate::chroma::Chroma {
+                    src: pic.planes,
+                    src_step: pic.strides.map(|s| s as usize),
+                    total: aligned_w as usize,
+                    dst_step: ystride,
+                    left: r.x as usize,
+                    top: r.y as usize,
+                    width: r.width as usize,
+                    height: r.height as usize,
+                };
+                // Not through `yuv`, whose pointers FreeRDP's combine goes on using.
+                let (u, v) = (std::slice::from_raw_parts_mut(dst[1], plane), std::slice::from_raw_parts_mut(dst[2], plane));
+                if c.combine(u, v) {
+                    updated.push(r);
+                    continue;
+                }
+            }
             let roi = sys::RECTANGLE_16 { left: r.x as u16, top: r.y as u16, right: (r.x + r.width) as u16, bottom: (r.y + r.height) as u16 };
             if combine(ty, src.as_mut_ptr(), pic.strides.as_ptr(), aligned_w, aligned_h, dst.as_mut_ptr(), dst_step.as_ptr(), &roi) == 0 {
                 updated.push(r);

@@ -28,6 +28,8 @@ macro_rules! eprintln {
 mod addins;
 mod audio;
 mod certstore;
+#[cfg(target_arch = "x86_64")]
+mod chroma;
 pub mod devices;
 mod clipboard;
 mod clipcopy;
