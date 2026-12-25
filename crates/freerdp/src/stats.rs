@@ -73,6 +73,9 @@ pub enum Transport {
     UdpPending,
     /// The dynamic channels run over the reliable UDP tunnel.
     Udp,
+    /// As [`Transport::Udp`], and the keyboard and mouse are on a dynamic channel too
+    /// (MS-RDPECI, [`crate::Settings::udp_input`]).
+    UdpInput,
 }
 
 impl Transport {
@@ -80,6 +83,7 @@ impl Transport {
         match v {
             1 => Self::UdpPending,
             2 => Self::Udp,
+            3 => Self::UdpInput,
             _ => Self::Tcp,
         }
     }
@@ -90,6 +94,7 @@ impl Transport {
             Self::Tcp => "TCP",
             Self::UdpPending => "TCP, reliable UDP being set up",
             Self::Udp => "TCP + reliable UDP (dynamic channels on UDP)",
+            Self::UdpInput => "TCP + reliable UDP (dynamic channels, keyboard and mouse on UDP)",
         }
     }
 }
@@ -195,6 +200,8 @@ impl Counters {
             use sys::FreeRDP_MultitransportTunnelState as T;
             match sys::freerdp_multitransport_get_tunnel_state(ctx, TUNNELTYPE_UDPFECR) {
                 T::FREERDP_MULTITRANSPORT_TUNNEL_PENDING => Transport::UdpPending,
+                #[cfg(freerdp_3_35)]
+                T::FREERDP_MULTITRANSPORT_TUNNEL_READY if input_on_udp(ctx) => Transport::UdpInput,
                 T::FREERDP_MULTITRANSPORT_TUNNEL_READY => Transport::Udp,
                 _ => Transport::Tcp,
             }
@@ -204,12 +211,25 @@ impl Counters {
         let before = Transport::from_u8(self.transport.swap(now as u8, Relaxed));
         // The live tests look for these lines.
         match (before, now) {
-            (Transport::Udp, Transport::Udp) => {}
+            (Transport::Udp | Transport::UdpInput, Transport::Udp) | (Transport::UdpInput, Transport::UdpInput) => {}
+            (_, Transport::UdpInput) => eprintln!("transport: keyboard and mouse on UDP"),
             (_, Transport::Udp) => eprintln!("transport: reliable UDP tunnel ready, dynamic channels on UDP"),
             (Transport::UdpPending, Transport::Tcp) => eprintln!("transport: reliable UDP tunnel failed, staying on TCP"),
             _ => {}
         }
     }
+}
+
+/// Whether the keyboard and mouse go over the UDP tunnel, once that is ready: they are on
+/// their dynamic channel, and the server agreed to Soft-Sync (FreeRDP keeps only the flags
+/// both sides have), which moves the channels there.
+///
+/// # Safety
+/// `ctx` must be the live context of this session, on its session thread.
+#[cfg(freerdp_3_35)]
+unsafe fn input_on_udp(ctx: *mut sys::rdpContext) -> bool {
+    let flags = sys::freerdp_settings_get_uint32((*ctx).settings, sys::FreeRDP_Settings_Keys_UInt32::FreeRDP_MultitransportFlags);
+    flags & sys::SOFTSYNC_TCP_TO_UDP != 0 && sys::freerdp_input_has_channel(ctx) != 0
 }
 
 /// After GDI took over the graphics channel: put [`surface_command`] in front of its

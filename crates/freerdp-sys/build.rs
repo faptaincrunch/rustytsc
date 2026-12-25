@@ -126,6 +126,11 @@ fn vendored() -> Vec<PathBuf> {
             // it; /tcp-only (SupportMultitransportUdp off) declines it. Lossy UDP isn't in
             // FreeRDP.
             "WITH_RDPEUDP",
+            // Keyboard and mouse on a dynamic channel (MS-RDPECI), which can move to the UDP
+            // tunnel. FreeRDP loads it by itself with UDP; `load_channels` in
+            // crates/freerdp/src/session.rs keeps it out unless `--udp-input` asked for it.
+            "CHANNEL_RDPECI",
+            "CHANNEL_RDPECI_CLIENT",
             "CHANNEL_URBDRC",
             "CHANNEL_URBDRC_CLIENT",
             "CHANNEL_RDPECAM",
@@ -165,12 +170,9 @@ fn vendored() -> Vec<PathBuf> {
             "WITH_GFX_AZURE",
             // Channels new in 3.35 whose clients FreeRDP loads by itself with UDP or a plugin:
             // the mouse cursor's (MS-RDPEMSC), which would answer the server beside ours
-            // (crates/freerdp/src/mousecursor.rs); the core input's (MS-RDPECI), which would
-            // take the input off the paths tested here; a screen reader's relay.
+            // (crates/freerdp/src/mousecursor.rs); a screen reader's relay.
             "CHANNEL_RDPEMSC",
             "CHANNEL_RDPEMSC_CLIENT",
-            "CHANNEL_RDPECI",
-            "CHANNEL_RDPECI_CLIENT",
             "CHANNEL_RDACCESS",
             "CHANNEL_RDACCESS_CLIENT",
             // Not a client's.

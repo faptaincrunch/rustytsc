@@ -1071,6 +1071,8 @@ unsafe fn install_callbacks(ctx: *mut sys::rdpContext, instance: *mut sys::freer
         i.PostDisconnect = Some(post_disconnect);
     }
 
+    i.LoadChannels = Some(load_channels);
+
     // Incoming channel data passes us first, for the server's Close of a sound stream,
     // which FreeRDP's rdpsnd doesn't pass on to its device (issue #26).
     let st = state(ctx);
@@ -1095,6 +1097,19 @@ unsafe fn install_callbacks(ctx: *mut sys::rdpContext, instance: *mut sys::freer
     // FreeRDP's versions fall back to a stdin prompt. Leaving it unset makes Entra ID
     // (AAD) sign-in fail cleanly until the browser flow exists (milestone M5).
     i.GetAccessToken = None;
+}
+
+/// The instance's `LoadChannels`: FreeRDP's own, less the core input channel (MS-RDPECI)
+/// unless `Settings::udp_input` asked for it. FreeRDP adds that one whenever UDP is on.
+unsafe extern "C" fn load_channels(instance: *mut sys::freerdp) -> sys::BOOL {
+    let loaded = sys::freerdp_client_load_channels(instance);
+    let settings = (*(*instance).context).settings;
+    let flags = sys::freerdp_settings_get_uint32(settings, sys::FreeRDP_Settings_Keys_UInt32::FreeRDP_MultitransportFlags);
+    if loaded != 0 && flags & sys::SOFTSYNC_TCP_TO_UDP == 0 {
+        // False when it wasn't there, which is as good.
+        let _ = sys::freerdp_dynamic_channel_collection_del(settings, c"rdpeci".as_ptr());
+    }
+    loaded
 }
 
 /// The instance's `ReceiveChannelData` (transport thread): note a sound stream's Close

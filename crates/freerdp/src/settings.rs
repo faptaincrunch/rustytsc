@@ -470,6 +470,19 @@ impl SettingsRef {
         Ok(())
     }
 
+    /// Let the keyboard and mouse use the reliable UDP tunnel (`--udp-input`): offer
+    /// Soft-Sync, with which the server moves dynamic channels to the tunnel, and keep the
+    /// core input channel (MS-RDPECI) that FreeRDP loads. Input stays on TCP where the server
+    /// has either not. FreeRDP before 3.35 has no such channel, so there it does nothing.
+    pub fn udp_input(&mut self) -> Result<(), Error> {
+        #[cfg(freerdp_3_35)]
+        {
+            let flags = self.get_u32(U::FreeRDP_MultitransportFlags);
+            self.set_u32(U::FreeRDP_MultitransportFlags, flags | sys::SOFTSYNC_TCP_TO_UDP)?;
+        }
+        Ok(())
+    }
+
     /// The target host (not the gateway), if set.
     pub fn server_hostname(&self) -> Option<String> {
         self.get_string(S::FreeRDP_ServerHostname)
@@ -651,6 +664,18 @@ mod tests {
         assert!(unsafe { !sys::freerdp_dynamic_channel_collection_find(s.ptr, c"rdpecam".as_ptr()).is_null() });
         // A Windows class alone shares nothing, so no USB channel either.
         assert!(!has("usbdevicestoredirect:s:{36fc9e60-c465-11cf-8056-444553540000}\n", c"urbdrc"));
+    }
+
+    /// Soft-Sync is offered only when asked for, beside the flags there were.
+    #[cfg(freerdp_3_35)]
+    #[test]
+    fn udp_input_adds_soft_sync_to_the_defaults() {
+        let mut s = Settings::new().unwrap();
+        s.apply_client_defaults().unwrap();
+        let before = s.get_u32(U::FreeRDP_MultitransportFlags);
+        assert_eq!(before & sys::SOFTSYNC_TCP_TO_UDP, 0);
+        s.udp_input().unwrap();
+        assert_eq!(s.get_u32(U::FreeRDP_MultitransportFlags), before | sys::SOFTSYNC_TCP_TO_UDP);
     }
 
     /// Review 2026-12-20 consent follow-up: a file without `promptcredentialonce` uses the

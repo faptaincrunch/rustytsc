@@ -149,6 +149,7 @@ const TIPS: &[(&str, &str)] = &[
     ("rustytsc tls security level", "How strict to be about encryption keys and methods: 0 accepts anything, 1 or 2 refuse weak ones, higher refuses more.\nLower it only to reach an old computer that fails otherwise."),
     // Network.
     ("rustytsc tcp only", "On: everything goes over the regular connection.\nOff: the faster UDP path is used when the remote computer offers it; turn this on if a firewall blocks UDP."),
+    ("rustytsc udp input", "On: the keyboard and mouse use the UDP path too, with Windows 11 or Windows Server 2022 (23H2) and later. This is experimental: where the network loses packets, as Wi-Fi can, typing may lag more than with this off.\nOff: they go over the regular connection."),
     ("rustytsc connect timeout", "How long to wait for the remote computer to answer before giving up, in milliseconds.\nRaise it for slow or far away networks."),
     ("rustytsc ack timeout", "How long data may go unanswered before the connection counts as lost, in milliseconds.\nRaise it on networks with long pauses."),
     ("rustytsc keepalive", "On: an idle connection is checked now and then, so a dead one is noticed and kept alive through routers."),

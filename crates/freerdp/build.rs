@@ -11,6 +11,8 @@ fn main() {
     // `freerdp_3_12`: freerdp_persist_credentials, which reaches the settings FreeRDP
     // goes back to for a reconnect (`forget_passwords`).
     println!("cargo::rustc-check-cfg=cfg(freerdp_3_12)");
+    // `freerdp_3_35`: the core input channel, keyboard and mouse over UDP (`udp_input`).
+    println!("cargo::rustc-check-cfg=cfg(freerdp_3_35)");
     if let Ok(dir) = std::env::var("DEP_FREERDP3_LIBDIR") {
         println!("cargo:rustc-link-arg=-Wl,-rpath,{dir}");
     }
@@ -20,5 +22,8 @@ fn main() {
     }
     if minor >= 33 {
         println!("cargo:rustc-cfg=freerdp_3_33");
+    }
+    if minor >= 35 {
+        println!("cargo:rustc-cfg=freerdp_3_35");
     }
 }

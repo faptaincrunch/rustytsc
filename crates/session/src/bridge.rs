@@ -160,6 +160,9 @@ pub(crate) fn build_settings(opts: &cli::Options, file: Option<&RdpFile>, cfg: &
     if opts.tcp_only {
         s.decline_udp()?;
         eprintln!("transport: TCP only (--tcp-only), a UDP tunnel will be declined");
+    } else if opts.udp_input {
+        s.udp_input()?;
+        eprintln!("transport: keyboard and mouse go over UDP if the server allows it (--udp-input)");
     }
     // Auto-reconnect is on unless the file turns it off, as in mstsc (FreeRDP's default
     // is off, and its file parser only sets it when the key is there).
