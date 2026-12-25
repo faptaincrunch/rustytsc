@@ -61,6 +61,9 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    if prefs::Prefs::load().key_file {
+        let _ = directory::keyfile::set(true);
+    }
     match a.action {
         Action::Help => return dircli::print(&format!("{}\n", args::USAGE)),
         Action::Version => return dircli::print(concat!("rustytsc ", env!("CARGO_PKG_VERSION"), "\n")),
