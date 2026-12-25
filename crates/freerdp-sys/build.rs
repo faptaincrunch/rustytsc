@@ -186,6 +186,8 @@ fn vendored() -> Vec<PathBuf> {
     // Keep our install self-contained.
     cfg.define("CMAKE_INSTALL_LIBDIR", "lib");
 
+    tune(&mut cfg, &manifest.join("../../scripts/check-patches.c"));
+
     let dst = cfg.build();
     let libdir = dst.join("lib");
     println!("cargo:rustc-link-search=native={}", libdir.display());
@@ -275,6 +277,51 @@ fn harden(cfg: &mut cmake::Config) {
     println!("cargo:rerun-if-env-changed=LDFLAGS");
     let given = env::var("LDFLAGS").unwrap_or_default();
     cfg.define("CMAKE_SHARED_LINKER_FLAGS", format!("{given} -Wl,-z,relro,-z,now").trim_start());
+}
+
+/// With `RUSTYTSC_FREERDP_CPU` set (a name for `-march`, such as `znver5`): FreeRDP built for
+/// that processor only, and arranged by a run of its decoder. That is a first build that
+/// counts what runs, a run of `trainer` (scripts/check-patches.c: made-up pictures, no
+/// connection), and the real build after it with the counts. This computer must be able to
+/// run code for that processor. Panics if a step fails.
+#[cfg(feature = "vendored")]
+fn tune(cfg: &mut cmake::Config, trainer: &std::path::Path) {
+    println!("cargo:rerun-if-env-changed=RUSTYTSC_FREERDP_CPU");
+    println!("cargo:rerun-if-changed={}", trainer.display());
+    let Some(cpu) = env::var("RUSTYTSC_FREERDP_CPU").ok().filter(|c| !c.is_empty()) else { return };
+    cfg.cflag(format!("-march={cpu}"));
+
+    let out = PathBuf::from(env::var("OUT_DIR").unwrap());
+    let profile = out.join("profile");
+    if profile.exists() {
+        std::fs::remove_dir_all(&profile).unwrap_or_else(|e| panic!("{}: {e}", profile.display()));
+    }
+    // In the folder of the real build: the counts are found by the names of the object files.
+    let counting = cfg.clone().cflag(format!("-fprofile-generate={}", profile.display())).cflag("-fprofile-update=atomic").build();
+    let lib = counting.join("lib");
+    let program = out.join("trainer");
+    let run = |what: &str, command: &mut std::process::Command| {
+        let status = command.status().unwrap_or_else(|e| panic!("{what}: {e}"));
+        assert!(status.success(), "{what} failed ({status}): can this computer run code for {cpu}?");
+    };
+    run(
+        "building the decoder's trainer",
+        std::process::Command::new("cc")
+            .args(["-std=gnu11", "-O2"])
+            .arg(format!("-I{}", counting.join("include/freerdp3").display()))
+            .arg(format!("-I{}", counting.join("include/winpr3").display()))
+            .arg(trainer)
+            .arg("-o")
+            .arg(&program)
+            .args([lib.join("libfreerdp3.so"), lib.join("libwinpr3.so")])
+            .arg(format!("-Wl,-rpath,{}", lib.display())),
+    );
+    run("the decoder's trainer", std::process::Command::new(&program).arg("train").env("WLOG_LEVEL", "OFF").stdout(std::process::Stdio::null()));
+    assert!(profile.exists(), "the decoder's trainer left no counts in {}", profile.display());
+    // What didn't run is built as ever, not for size.
+    for flag in [&format!("-fprofile-use={}", profile.display()), "-fprofile-partial-training", "-Wno-missing-profile"] {
+        cfg.cflag(flag);
+    }
 }
 
 /// The git directory of the checkout at `tree`, if it has one: `tree/.git` itself when it

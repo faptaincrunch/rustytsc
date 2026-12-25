@@ -40,6 +40,10 @@ grep -q "<release version=\"$version\"" "data/$NAME.metainfo.xml" || {
 }
 
 echo "==> Building rustytsc $version (release)"
+# This fork's package is for one processor (the Ryzen AI Max's Zen 5): see tune() in
+# crates/freerdp-sys/build.rs. Another: RUSTYTSC_FREERDP_CPU=x86-64-v3 scripts/package.sh ...
+export RUSTYTSC_FREERDP_CPU="${RUSTYTSC_FREERDP_CPU:-znver5}"
+export RUSTFLAGS="${RUSTFLAGS:-} -C target-cpu=$RUSTYTSC_FREERDP_CPU"
 export RUSTYTSC_FREERDP_RPATH='$ORIGIN/../lib/rustytsc'
 json="$(mktemp)"
 trap 'rm -f "$json"' EXIT
@@ -113,7 +117,7 @@ if [ "$deb" = 1 ]; then
     arch="$(dpkg --print-architecture)"
     # This fork's package: newer than the upstream release it is built from, and named after
     # the distro release whose libraries it needs.
-    deb_version="$version+v10.$(. /etc/os-release && echo "$ID$VERSION_ID")"
+    deb_version="$version+v11.$(. /etc/os-release && echo "$ID$VERSION_ID")"
     echo "==> Building the .deb ($arch)"
     work="$(mktemp -d)"
     mkdir -p "$work/debian"

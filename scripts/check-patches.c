@@ -5,13 +5,17 @@
  *   update TILES CPU MEDIAN   processor time and median time of an update, in microseconds,
  *   page CPU MEDIAN           the same for a whole screen of a mostly white page, little of it new,
  *   memory KB                 what the decoder holds after small updates at 2560x1440.
+ * With an argument it only decodes a few pictures, on one processor core, for the build that
+ * counts what runs (tune() in crates/freerdp-sys/build.rs).
  * FreeRDP's own encoder makes the pictures. It sends each at once and without Windows'
  * "extrapolated" transform, so layer() rewrites its stream: a coarse first picture and two
  * refinements (their data made up: what matters is that every build decodes the same). */
+#define _GNU_SOURCE
 #include <freerdp/codec/color.h>
 #include <freerdp/codec/progressive.h>
 #include <freerdp/codec/region.h>
 #include <malloc.h>
+#include <sched.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -266,8 +270,33 @@ static void close_desktop(Desktop* d)
 	free(d->stream);
 }
 
-int main(void)
+static int train(void)
 {
+	Desktop d;
+	cpu_set_t one;
+	CPU_ZERO(&one);
+	CPU_SET(sched_getcpu(), &one);
+	/* The counters are shared: on many cores at once they take minutes. */
+	if (sched_setaffinity(0, sizeof(one), &one) != 0)
+		return 2;
+	open_desktop(&d, 1280, 768);
+	for (int n = 0; n < 8; n++)
+	{
+		page = n % 4 != 0; /* mostly as a desktop is */
+		frame(&d, d.w, d.h, TRUE);
+		for (int small = 0; small < 10; small++)
+			frame(&d, 256, 64, TRUE);
+	}
+	close_desktop(&d);
+	return 0;
+}
+
+int main(int argc, char** argv)
+{
+	(void)argv;
+	if (argc > 1)
+		return train();
+
 	static const UINT32 sizes[][2] = { { 2560, 1440 }, { 1366, 768 }, { 1281, 721 },
 		                               { 200, 130 },   { 65, 63 },    { 1, 1 } };
 	static const UINT32 tiles[][2] = { { 1, 1 }, { 4, 1 }, { 8, 1 }, { 8, 4 }, { 40, 4 }, { 40, 22 } };
