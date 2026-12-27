@@ -81,6 +81,9 @@ Run them in this order. A check that fails stops the update.
 | 5 | `scripts/package.sh --deb --out=/tmp/out && sudo apt install /tmp/out/rustytsc_*.deb` | It installs | 10 min |
 | 6 | The check on the real session, below | Within its limits | 5 min |
 
+Use the Rust version of `.github/workflows/ci.yml` (`RUST_TOOLCHAIN`) for all of them: 1.6.1's
+tests don't build with 1.97.
+
 Checks 3 and 4 look for the program in `$CARGO_TARGET_DIR/debug` (by default
 `~/.cache/rustytsc/target`): set the same `CARGO_TARGET_DIR` for all of them.
 
@@ -133,7 +136,7 @@ These stay in older branches, in case they are wanted again.
 | What | Why it isn't here | Branch |
 |---|---|---|
 | Full-color H.264 (AVC444v2) combined faster | Windows sends it only with a policy that isn't set | `lean-v8` |
-| Video kept on the graphics card | No difference in a real session: 2 to 4% of the data was H.264 | `gpu-video` |
+| Video kept on the graphics card | No difference in a real session: 2 to 4% of the data was H.264. RustyTSC 1.6.1 does it itself | `gpu-video` |
 | FreeRDP arranged by a run of its decoder (PGO), and built for Zen 5 only | 0 to 8% more processor time on the test machine, not less | `try-tuned` |
 | Keyboard and mouse over UDP | Slower than TCP on a lossy link | `udp-input` |
 | The before-and-after switch and the video test | Only for measuring | `compare-decode`, `video-test` |
