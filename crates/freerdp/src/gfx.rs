@@ -589,7 +589,7 @@ unsafe extern "C" fn reset_graphics(gfx: *mut sys::RdpgfxClientContext, pdu: *co
         }
         return ERROR_INVALID_DATA;
     }
-    with_pipeline(gfx, |p| {
+    let rc = with_pipeline(gfx, |p| {
         let Some(ctx) = context(gfx) else { return ERROR_INTERNAL_ERROR };
         let settings = (*ctx).settings;
         use sys::FreeRDP_Settings_Keys_UInt32 as U;
@@ -619,30 +619,38 @@ unsafe extern "C" fn reset_graphics(gfx: *mut sys::RdpgfxClientContext, pdu: *co
         p.ops.push(GfxOp::Reset { width: w, height: h });
         // The surfaces were deleted and the codecs made anew: give back what they held.
         crate::planar::trim();
-        release_gdi_picture((*gfx).custom as *mut sys::rdpGdi);
         OK
-    })
+    });
+    // Not inside: the update lock comes before the pipeline's, as in a paint.
+    if rc == OK {
+        release_gdi_picture(gfx);
+    }
+    rc
 }
 
 /// Give back the memory of GDI's picture of the desktop, which only classic updates draw
 /// on: a server using the pipeline sends none. The buffer stays, and holds memory again
-/// where something does draw.
-unsafe fn release_gdi_picture(gdi: *mut sys::rdpGdi) {
+/// where something does draw. Under the update lock: this is the channels' thread, and a
+/// resize on the session's frees the buffer.
+unsafe fn release_gdi_picture(gfx: *mut sys::RdpgfxClientContext) {
     #[cfg(target_os = "linux")]
     {
         // Whole steps of 64 KB, which any page size divides.
         const STEP: usize = 1 << 16;
-        let Some(gdi) = gdi.as_ref() else { return };
-        if gdi.primary_buffer.is_null() {
-            return;
+        let Some(ctx) = context(gfx) else { return };
+        let update = (*ctx).update;
+        sys::rdp_update_lock(update);
+        let gdi = &*((*gfx).custom as *const sys::rdpGdi);
+        if !gdi.primary_buffer.is_null() {
+            let start = gdi.primary_buffer as usize;
+            let end = start + gdi.stride as usize * gdi.height.max(0) as usize;
+            let (from, to) = (start.next_multiple_of(STEP), end / STEP * STEP);
+            if from < to {
+                // Private memory of this process, all inside the buffer: it reads as zeros after.
+                libc::madvise(from as *mut c_void, to - from, libc::MADV_DONTNEED);
+            }
         }
-        let start = gdi.primary_buffer as usize;
-        let end = start + gdi.stride as usize * gdi.height.max(0) as usize;
-        let (from, to) = (start.next_multiple_of(STEP), end / STEP * STEP);
-        if from < to {
-            // Private memory of this process, all inside the buffer: it reads as zeros after.
-            libc::madvise(from as *mut c_void, to - from, libc::MADV_DONTNEED);
-        }
+        sys::rdp_update_unlock(update);
     }
 }
 
@@ -1896,6 +1904,46 @@ mod tests {
             now(Restarting::Confirmed);
             assert_eq!(reset(640, 480), [GfxOp::Evict { slot: 5 }, GfxOp::Reset { width: 640, height: 480 }]);
             assert!(SLOT.load(SeqCst).is_null());
+        });
+    }
+
+    /// GDI's picture gives its memory back at a reset, whole steps inside it only, and not
+    /// while the session's thread holds the update lock: a resize frees the buffer under it.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_reset_gives_back_gdis_picture_under_the_update_lock() {
+        use crate::session::tests::{settings_for, with_context};
+        use std::{sync::mpsc::channel, time::Duration};
+        struct Nothing;
+        impl crate::Handler for Nothing {}
+        const STEP: usize = 1 << 16;
+        const LEN: usize = 8 * STEP;
+        with_context(settings_for("192.0.2.1", 3389), Nothing, |ctx| unsafe {
+            let map = libc::mmap(std::ptr::null_mut(), LEN, libc::PROT_READ | libc::PROT_WRITE, libc::MAP_PRIVATE | libc::MAP_ANONYMOUS, -1, 0);
+            assert_ne!(map, libc::MAP_FAILED);
+            let bytes = || std::slice::from_raw_parts(map as *const u8, LEN);
+            std::ptr::write_bytes(map as *mut u8, 1, LEN);
+            // 4 KB into the map, and as much short of its end.
+            let mut gdi = sys::rdpGdi { context: ctx, primary_buffer: (map as *mut u8).add(4096), stride: 4096, height: (LEN / 4096 - 2) as i32, ..Default::default() };
+            let mut gfx = sys::RdpgfxClientContext { custom: (&mut gdi as *mut sys::rdpGdi).cast(), ..Default::default() };
+            let gfx = &mut gfx as *mut sys::RdpgfxClientContext as usize;
+            let (done, is_done) = channel();
+            sys::rdp_update_lock((*ctx).update);
+            let channels = std::thread::spawn(move || {
+                done.send(reset_graphics(gfx as *mut _, &sys::RDPGFX_RESET_GRAPHICS_PDU { width: 800, height: 600, ..Default::default() })).unwrap();
+            });
+            assert!(is_done.recv_timeout(Duration::from_millis(300)).is_err(), "it waits for the lock");
+            assert!(bytes().iter().all(|&b| b == 1), "nothing given back yet");
+            sys::rdp_update_unlock((*ctx).update);
+            assert_eq!(is_done.recv_timeout(Duration::from_secs(20)), Ok(OK));
+            channels.join().unwrap();
+            // The steps the buffer covers whole, by the addresses.
+            let start = map as usize;
+            let (from, to) = ((start + 4096).next_multiple_of(STEP) - start, (start + LEN - 4096) / STEP * STEP - start);
+            assert!(to - from >= 6 * STEP);
+            assert!(bytes()[from..to].iter().all(|&b| b == 0), "given back");
+            assert!(bytes()[..from].iter().chain(&bytes()[to..]).all(|&b| b == 1), "the rest is left alone");
+            libc::munmap(map, LEN);
         });
     }
 
