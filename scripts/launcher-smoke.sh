@@ -47,6 +47,8 @@
 #        in its own window otherwise; Cancel there ends it, its window goes (within
 #        10 s) and nothing else shows;
 #   U20  two tabs on the same server, each its own desktop; closing one leaves the other;
+#   FS   Connect (a double-click) on a connection set to full screen: full screen in the
+#        session's own window, no tab; on one with no size set: a tab;
 #   R7   two buttons held together in a manager's tab both reach the server, each
 #        released, at one place; one wheel notch is one notch;
 #   U17  Ctrl+Alt+Enter from a tab to full screen and back leaves no key down on the
@@ -1541,6 +1543,50 @@ case_U20() {
     clean_log
 }
 
+# FS: a connection set to full screen opens so, and one that says no size in a tab (though
+# full screen is the default).
+case_FS() {
+    case_dirs FS
+    printf 'full address:s:%s\r\nusername:s:%s\r\nscreen mode id:i:2\r\n' "$SAMPLE_HOST" "$SAMPLE_USER" > "$W/FS/Full.rdp"
+    printf 'full address:s:%s\r\nusername:s:%s\r\n' "$SAMPLE_HOST" "$SAMPLE_USER" > "$W/FS/Unset.rdp"
+    in_case timeout 20 "$BIN/rustytsc" --import="$W/FS/Full.rdp" --import="$W/FS/Unset.rdp" < /dev/null > "$W/FS/import.log" 2>&1
+    grep -aq "2 connections added." "$W/FS/import.log" || { fail "FS: the import:"; cat "$W/FS/import.log"; return; }
+    start_app --manager
+    if ! wait_title '^rustytsc - Connection Manager$' 15; then fail "FS: no manager"; return; fi
+    sleep 1
+    # The windows of others than the app: the session's own.
+    session_windows() { tree | awk -F'|' -v p="$APP" '$2 != p { print $4 }'; }
+    click 100 152 2
+    if ! wait_line "session 1: asks for credentials (an account)" 30; then fail "FS: Unset's session doesn't ask"; return; fi
+    sleep 0.5; type_text pw; key 28
+    wait_line "session 1: connected" 30 || { fail "FS: Unset's session didn't connect"; return; }
+    sleep 1.5; picture 1-unset
+    [ "$(app_windows | cut -d'|' -f5-)" = "rustytsc - Connection Manager" ] && [ -z "$(session_windows)" ] \
+        && pass "FS: no size set: a tab" || fail "FS: no size set: windows: $(titles | tr '\n' ';')"
+    click 1320 68
+    wait_line "session 1: exited" 15 || { fail "FS: the tab's ✕ didn't end session 1"; picture 2-close-missed; return; }
+    sleep 1
+    click 100 114 2
+    if ! wait_line "session 2: asks for credentials (an account)" 30; then fail "FS: Full's session doesn't ask"; return; fi
+    sleep 0.5; type_text pw; key 28
+    wait_line "session 2: connected" 30 || { fail "FS: Full's session didn't connect"; return; }
+    sleep 1.5; picture 3-full
+    [ "$(session_windows)" = "0 0 1600 1000" ] && pass "FS: set to full screen: the session's own window, the whole screen" \
+        || fail "FS: set to full screen: '$(session_windows)' (windows: $(titles | tr '\n' ';'))"
+    # Connect again, as its menu item (the full screen covers the manager): no second session.
+    local m
+    m=$(bus_path lock) || { fail "FS: the manager's actions aren't on the bus"; return; }
+    act "$m" connect; act "$m" connect-window
+    wait_line "session 3: started" 3 && fail "FS: connecting again started a second session" || pass "FS: connecting again starts no second session"
+    swaymsg '[title="^rustytsc - Connection Manager$"] kill' > /dev/null
+    wait_line "manager: closing with" 2 && fail "FS: the manager has a tab for it" || pass "FS: no tab for it"
+    smoke_term "^$BIN/rustytsc-session "
+    wait_line "session 2: exited" 15 || fail "FS: session 2 didn't end"
+    ends 15
+    never "error shown:"
+    clean_log
+}
+
 # U7: one rustytsc (no --new-instance: the only case that takes the app's name on the bus).
 case_U7() {
     case_dirs U7
@@ -1826,7 +1872,7 @@ PY
     clean_log
 }
 
-for c in U13 R21 U28 U11 R15 R22 V1 V2 V3 R16 U5 U4 U24 U2 U3 U1 U9 U18 U20 R7 U17 U10 V4 U7; do
+for c in U13 R21 U28 U11 R15 R22 V1 V2 V3 R16 U5 U4 U24 U2 U3 U1 U9 U18 U20 FS R7 U17 U10 V4 U7; do
     run $c || continue
     echo "--- $c"
     APP= LOG=/dev/null

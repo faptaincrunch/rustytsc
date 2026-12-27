@@ -1446,10 +1446,17 @@ impl Launcher {
         }
     }
 
-    /// Whether entry `node`'s size is full screen, as its settings show it: set there, in a
-    /// group above it, or by nothing (full screen is the default).
+    /// Whether entry `node` is set to full screen, itself or by a group above it. One with
+    /// no size set isn't, though full screen is the default: it opens in a tab.
     pub fn is_full_screen(&self, node: directory::NodeId) -> bool {
-        self.directory.borrow().as_ref().is_some_and(|s| shows_full_screen(&directory::resolve::to_rdp(&s.dir, node)))
+        self.directory.borrow().as_ref().is_some_and(|s| full_screen(&directory::resolve::to_rdp(&s.dir, node)))
+    }
+
+    /// Whether a session of entry `node` runs that hasn't been told to end. Not for a
+    /// RemoteApp entry: starting its program again is no second desktop.
+    pub fn is_open(&self, node: directory::NodeId) -> bool {
+        let program = self.directory.borrow().as_ref().is_some_and(|s| directory::resolve::to_rdp(&s.dir, node).get_int("remoteapplicationmode") == Some(1));
+        !program && self.sessions.borrow().values().any(|r| r.node == Some(node) && r.exit.is_none() && r.ended.is_none() && !r.stopped)
     }
 
     /// Connect entry `id` of the open directory: its effective settings in a private
@@ -1935,11 +1942,6 @@ fn full_screen(file: &rdpfile::RdpFile) -> bool {
     file.get_int("screen mode id") == Some(2)
 }
 
-/// Whether a session of `file` is full screen: it says so, or says no size (the default).
-fn shows_full_screen(file: &rdpfile::RdpFile) -> bool {
-    file.get_int("screen mode id").is_none() || full_screen(file)
-}
-
 /// How much of a session's log the error dialog reads for its last lines.
 const LOG_END: u64 = 16 * 1024;
 
@@ -2010,7 +2012,7 @@ fn directory_account(provided: &mut Vec<(AuthKind, String, Zeroizing<String>)>, 
 
 #[cfg(test)]
 mod tests {
-    use super::{always_asks, directory_account, ending, first_open, log_end, lost_by_locking, opens_without_password, own_windows, same_dialog, shows_full_screen, stand_in_for, windowed_size, Ending, Given, DISCONNECT_GRACE};
+    use super::{always_asks, directory_account, ending, first_open, full_screen, log_end, lost_by_locking, opens_without_password, own_windows, same_dialog, stand_in_for, windowed_size, Ending, Given, DISCONNECT_GRACE};
     use promptproto::{AuthKind, Privacy};
     use zeroize::Zeroizing;
 
@@ -2079,19 +2081,21 @@ mod tests {
     }
 
     #[test]
-    fn an_entry_is_full_screen_when_its_settings_show_it() {
+    fn an_entry_is_full_screen_only_where_that_is_set() {
         use directory::{resolve::to_rdp, Directory, Kind, Value};
         let mut d = Directory::new();
         let g = { let root = d.root; d.add_new(root, Kind::Group, "Work").unwrap() };
         let pc = d.add(g, Kind::Connection, "PC").unwrap();
         let set = |d: &mut Directory, id, v| drop(d.get_mut(id).unwrap().settings.insert("screen mode id".into(), Value::Int(v)));
-        assert!(shows_full_screen(&to_rdp(&d, pc)), "the default");
+        assert!(!full_screen(&to_rdp(&d, pc)), "no size set, though full screen is the default");
+        set(&mut d, g, 2);
+        assert!(full_screen(&to_rdp(&d, pc)), "the group's");
         set(&mut d, g, 1);
-        assert!(!shows_full_screen(&to_rdp(&d, pc)));
+        assert!(!full_screen(&to_rdp(&d, pc)));
         set(&mut d, pc, 2);
-        assert!(shows_full_screen(&to_rdp(&d, pc)));
+        assert!(full_screen(&to_rdp(&d, pc)));
         set(&mut d, pc, 1);
-        assert!(!shows_full_screen(&to_rdp(&d, pc)));
+        assert!(!full_screen(&to_rdp(&d, pc)));
     }
 
     #[test]

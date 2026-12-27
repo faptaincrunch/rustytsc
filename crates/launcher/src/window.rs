@@ -2250,6 +2250,23 @@ mod entry_tests {
         assert!(account.is_none());
     }
 
+    /// Full screen is the default, and chosen all the same it is the entry's own: Connect
+    /// goes by that (app.rs, is_full_screen).
+    #[test]
+    fn full_screen_chosen_is_kept_with_the_entry() {
+        let size = crate::model::Kind::Size;
+        let full = |f: &RdpFile| size.options(f).len() - 1;
+        let mut f = rdp("full address:s:web01\r\n");
+        assert_eq!(size.get(&f), Value::Index(full(&f)), "shown before anything is chosen");
+        let own = |f: &RdpFile| entry_changes(f, &rdp(""), None, "", false).0.get("screen mode id").cloned();
+        assert_eq!(own(&f), None);
+        size.set(&mut f, &Value::Index(0));
+        assert_eq!(own(&f), Some(directory::Value::Int(1)));
+        let last = full(&f);
+        size.set(&mut f, &Value::Index(last));
+        assert_eq!(own(&f), Some(directory::Value::Int(2)));
+    }
+
     #[test]
     fn a_redirection_an_entry_had_off_stays_off_whatever_its_group_does_later() {
         // Review 2026-12-26 #18: Save dropped an imported file's "off" when its group had

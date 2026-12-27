@@ -1134,6 +1134,12 @@ impl Manager {
         if l.present_window_of(id) {
             return;
         }
+        // In windows of its own (full screen), or about to show: not a second session,
+        // which would sign the first one out.
+        if l.is_open(id) {
+            self.toast(&format!("{name} is already open."));
+            return;
+        }
         if !in_tab || l.is_full_screen(id) {
             l.connect_node(id, &[]);
             self.toast("Connecting…");
