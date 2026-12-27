@@ -10,7 +10,6 @@ use std::sync::OnceLock;
 use zeroize::Zeroizing;
 
 use crate::crypto::KEY_LEN;
-use crate::keyfile;
 use crate::store::Secrets;
 
 /// The desktop keyring.
@@ -27,43 +26,22 @@ fn id_attr(id: &[u8; 16]) -> CString {
     CString::new(id.iter().map(|b| format!("{b:02x}")).collect::<String>()).expect("hex has no NUL")
 }
 
-/// Keep the key in a file too, if the user chose that. The keyring still has it.
-fn keep(id: &[u8; 16], key: &[u8; KEY_LEN]) {
-    if keyfile::on() {
-        if let Err(e) = keyfile::write(&keyfile::folder(), id, key) {
-            eprintln!("directory: couldn't keep its key in a file, so the keyring is asked again: {e}");
-        }
-    }
-}
-
 impl Secrets for Keyring {
     fn get(&self, id: &[u8; 16]) -> Result<Option<Zeroizing<[u8; KEY_LEN]>>, String> {
-        // Kept in a file, if the user chose that: the keyring, and its prompt, aren't needed.
-        if keyfile::on() {
-            if let Some(key) = keyfile::read(&keyfile::folder(), id) {
-                return Ok(Some(key));
-            }
-        }
         let lib = lib().map_err(|e| e.clone())?;
         let attr = id_attr(id);
         lib.unlock(&attr)?;
         let Some(hex) = lib.lookup(&attr)? else { return Ok(None) };
-        let key = decode_key(hex.as_bytes()).ok_or("the keyring's entry for this directory isn't a key")?;
-        keep(id, &key);
-        Ok(Some(key))
+        decode_key(hex.as_bytes()).map(Some).ok_or_else(|| "the keyring's entry for this directory isn't a key".into())
     }
 
     fn put(&self, id: &[u8; 16], key: &[u8; KEY_LEN]) -> Result<(), String> {
         let lib = lib().map_err(|e| e.clone())?;
         let secret = encode_key(key);
-        lib.store(&id_attr(id), c"rustytsc connections directory", &secret)?;
-        keyfile::remove(&keyfile::folder(), id);
-        keep(id, key);
-        Ok(())
+        lib.store(&id_attr(id), c"rustytsc connections directory", &secret)
     }
 
     fn clear(&self, id: &[u8; 16]) -> Result<(), String> {
-        keyfile::remove(&keyfile::folder(), id);
         lib().map_err(|e| e.clone())?.clear(&id_attr(id)).map(drop)
     }
 }
@@ -249,7 +227,7 @@ impl Lib {
 
 /// A key as the keyring keeps it: lower-case hex and a NUL, in one buffer sized up front
 /// (no temporaries or regrowth leave copies behind) and wiped when dropped.
-pub(crate) fn encode_key(key: &[u8; KEY_LEN]) -> Zeroizing<Vec<u8>> {
+fn encode_key(key: &[u8; KEY_LEN]) -> Zeroizing<Vec<u8>> {
     const DIGITS: &[u8; 16] = b"0123456789abcdef";
     let mut out = Zeroizing::new(Vec::with_capacity(KEY_LEN * 2 + 1));
     for &b in key {
@@ -262,7 +240,7 @@ pub(crate) fn encode_key(key: &[u8; KEY_LEN]) -> Zeroizing<Vec<u8>> {
 
 /// A key as the keyring keeps it, hex (any case): None if it isn't one. Works on bytes:
 /// another program can store anything under the same attributes.
-pub(crate) fn decode_key(hex: &[u8]) -> Option<Zeroizing<[u8; KEY_LEN]>> {
+fn decode_key(hex: &[u8]) -> Option<Zeroizing<[u8; KEY_LEN]>> {
     let nibble = |c: u8| (c as char).to_digit(16).map(|d| d as u8);
     if hex.len() != KEY_LEN * 2 {
         return None;

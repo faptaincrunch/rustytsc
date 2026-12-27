@@ -45,7 +45,6 @@ Wanted for how it works, not for speed:
 |---|---|
 | Name the fork's packages | Installs over RustyTSC's own; names the Ubuntu release it is for |
 | Remmina's icon in red and gray | The fork's look |
-| Open the connections directory without the keyring | An option, off by default: no unlock prompt |
 | Connect opens full screen where that is set, on the connection or its group. RustyTSC is taking it (#43): drop it once a release has it | It opened in a tab whatever the setting |
 | Progressive's transform with AVX2 | The owner's choice for this package. Only 0 to 3% less processor time, and the program then needs a processor with AVX2 (patch `0004`) |
 
