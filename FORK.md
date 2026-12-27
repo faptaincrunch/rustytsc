@@ -24,7 +24,7 @@ test machine.
 | Progressive hands out its tiles in batches | About 60% less processor time for the smallest update (typing), 35 to 40% for 8 tiles, little for large ones | patch `0002` |
 | Progressive keeps decoded pixels for a frame's tiles only | 14 to 25 MB less in a session at 2560x1440 | patch `0003` |
 | Progressive's refinements read bits and skip zeros faster | About half the processor time for a mostly white screen, 6 to 18% less for a very busy one | patch `0005` |
-| Give back the memory of GDI's picture | 14 MB less in a session at 2560x1440 | `freerdp/src/gfx.rs` |
+| Give back the memory of GDI's picture. RustyTSC is taking it (#41): drop it once a release has it | 14 MB less in a session at 2560x1440 | `freerdp/src/gfx.rs` |
 
 The first two together, in a real session (Windows 11, 2560x1440, video playing, 16 threads):
 81% of a core before, 33% after, at 28 updates a second.
@@ -46,7 +46,7 @@ Wanted for how it works, not for speed:
 | Name the fork's packages | Installs over RustyTSC's own; names the Ubuntu release it is for |
 | Remmina's icon in red and gray | The fork's look |
 | Open the connections directory without the keyring | An option, off by default: no unlock prompt |
-| Connect opens full screen what is set to full screen | It opened in a tab whatever the setting |
+| Connect opens full screen where that is set, on the connection or its group. RustyTSC is taking it (#43): drop it once a release has it | It opened in a tab whatever the setting |
 | Progressive's transform with AVX2 | The owner's choice for this package. Only 0 to 3% less processor time, and the program then needs a processor with AVX2 (patch `0004`) |
 
 ## Taking a new RustyTSC release
