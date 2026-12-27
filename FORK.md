@@ -24,7 +24,6 @@ test machine.
 | Progressive hands out its tiles in batches | About 60% less processor time for the smallest update (typing), 35 to 40% for 8 tiles, little for large ones | patch `0002` |
 | Progressive keeps decoded pixels for a frame's tiles only | 14 to 25 MB less in a session at 2560x1440 | patch `0003` |
 | Progressive's refinements read bits and skip zeros faster | About half the processor time for a mostly white screen, 6 to 18% less for a very busy one | patch `0005` |
-| Give back the memory of GDI's picture | 14 MB less in a session at 2560x1440 | `freerdp/src/gfx.rs` |
 
 The first two together, in a real session (Windows 11, 2560x1440, video playing, 16 threads):
 81% of a core before, 33% after, at 28 updates a second.
@@ -45,8 +44,6 @@ Wanted for how it works, not for speed:
 |---|---|
 | Name the fork's packages | Installs over RustyTSC's own; names the Ubuntu release it is for |
 | Remmina's icon in red and gray | The fork's look |
-| Open the connections directory without the keyring | An option, off by default: no unlock prompt |
-| Connect opens full screen what is set to full screen | It opened in a tab whatever the setting |
 | Progressive's transform with AVX2 | The owner's choice for this package. Only 0 to 3% less processor time, and the program then needs a processor with AVX2 (patch `0004`) |
 
 ## Taking a new RustyTSC release
@@ -81,6 +78,9 @@ Run them in this order. A check that fails stops the update.
 | 5 | `scripts/package.sh --deb --out=/tmp/out && sudo apt install /tmp/out/rustytsc_*.deb` | It installs | 10 min |
 | 6 | The check on the real session, below | Within its limits | 5 min |
 
+Use the Rust version of `.github/workflows/ci.yml` (`RUST_TOOLCHAIN`) for all of them: 1.6.1's
+tests don't build with 1.97.
+
 Checks 3 and 4 look for the program in `$CARGO_TARGET_DIR/debug` (by default
 `~/.cache/rustytsc/target`): set the same `CARGO_TARGET_DIR` for all of them.
 
@@ -99,8 +99,6 @@ pictures with each build, and compares every pixel. It answers for every patch:
 | `0003` | Memory of the decoder | 22% less | 10% |
 | `0004` | Processor time of a full-screen update | 2% less | not 5% slower: kept by choice, not for its gain |
 | `0005` | Processor time of a whole screen that is mostly white, with about as little data a tile as a real session | 49 to 55% less | 25% |
-
-GDI's picture has no command of its own: check 6 covers it.
 
 ## The check on the real session
 
@@ -133,7 +131,7 @@ These stay in older branches, in case they are wanted again.
 | What | Why it isn't here | Branch |
 |---|---|---|
 | Full-color H.264 (AVC444v2) combined faster | Windows sends it only with a policy that isn't set | `lean-v8` |
-| Video kept on the graphics card | No difference in a real session: 2 to 4% of the data was H.264 | `gpu-video` |
+| Video kept on the graphics card | No difference in a real session: 2 to 4% of the data was H.264. RustyTSC 1.6.1 does it itself | `gpu-video` |
 | FreeRDP arranged by a run of its decoder (PGO), and built for Zen 5 only | 0 to 8% more processor time on the test machine, not less | `try-tuned` |
 | Keyboard and mouse over UDP | Slower than TCP on a lossy link | `udp-input` |
 | The before-and-after switch and the video test | Only for measuring | `compare-decode`, `video-test` |
