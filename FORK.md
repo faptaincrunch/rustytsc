@@ -2,7 +2,7 @@
 
 [RustyTSC](https://github.com/HLalumiere/rustytsc) made faster and lighter for everyday work on
 a Windows PC: email, documents, browsing. Each change is one commit on top of a RustyTSC
-release, on the branch `lean`.
+release, on a branch named after it (`lean-1.8.3`).
 
 ## Rules
 
@@ -55,7 +55,7 @@ Follow releases, not every commit. On the Ubuntu release the package is for (26.
 git fetch origin --tags
 git switch -c lean-NEW vNEW            # the new release's tag
 git submodule update --init
-git cherry-pick vOLD..lean             # vOLD: the release lean is on now
+git cherry-pick vOLD..lean-OLD         # OLD: the release the fork is on now
 ```
 
 A commit that conflicts: adapt it if that takes minutes. Drop it (`git cherry-pick --skip`) if
@@ -63,7 +63,7 @@ RustyTSC or FreeRDP now does the same, or if a patch needs real work again. Patc
 last to the first: `0003` needs `0002` before it, `0004` needs `0001`, and `0005` needs
 `0003`.
 
-Raise the number after `+v` in `scripts/package.sh`, then run every check below.
+Raise the number after `+v` in `scripts/package.sh` (`debversion`), then run every check below.
 
 ## The checks
 
