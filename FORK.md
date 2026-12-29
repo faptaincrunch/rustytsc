@@ -2,7 +2,8 @@
 
 [RustyTSC](https://github.com/HLalumiere/rustytsc) made faster and lighter for everyday work on
 a Windows PC: email, documents, browsing. Each change is one commit on top of a RustyTSC
-release, on a branch named after it (`lean-1.8.3`).
+release, on a branch named after it (`lean-1.10.0`).
+This one also has the FreeRDP 3.35.1 that RustyTSC took right after 1.10.0 (its `main` at 91cb572a).
 
 ## Rules
 

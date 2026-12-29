@@ -128,7 +128,7 @@ if [ "$deb" = 1 ]; then
     distro="$(. /etc/os-release && echo "${ID:-}${VERSION_ID:-${VERSION_CODENAME:-}}")"
     [[ "$distro" =~ ^[a-z0-9.]+$ ]] || { echo "no release to name the .deb for in /etc/os-release: '$distro'" >&2; exit 1; }
     # This fork's package: +vNUMBER sorts it after RustyTSC's own for the same release.
-    debversion="$version+v17.$distro"
+    debversion="$version+v18.$distro"
     echo "==> Building the .deb ($debversion, $arch)"
     work="$(mktemp -d)"
     mkdir -p "$work/debian"
